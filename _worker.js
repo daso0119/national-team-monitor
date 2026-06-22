@@ -116,25 +116,18 @@ async function handleNorthFlowHistory(env, url) {
 }
 
 // ============================================================
-// 行业板块行情（腾讯 qt + 申万行业指数，31个一级行业）+ D1 存储
+// 行业板块行情（腾讯 qt + 中证全指行业指数，10个一级行业）+ D1 存储
 // ============================================================
 async function handleSectorQuote(env) {
-  // 申万一级行业指数代码 -> 名称
-  const swNameMap = {
-    801010: "农林牧渔", 801020: "采掘",      801030: "化工",
-    801040: "钢铁",     801050: "有色金属",  801080: "电子",
-    801110: "家用电器",  801120: "食品饮料",  801130: "纺织服饰",
-    801140: "轻工制造",  801150: "医药生物",  801160: "公用事业",
-    801170: "交通运输",  801180: "房地产",    801200: "商贸零售",
-    801210: "社会服务",  801230: "综合",      801710: "建筑材料",
-    801720: "建筑装饰",  801730: "电力设备",  801740: "国防军工",
-    801750: "计算机",    801760: "传媒",      801770: "通信",
-    801780: "银行",      801790: "非银金融",  801880: "汽车",
-    801890: "机械设备",  801950: "煤炭",      801960: "石油石化",
-    801970: "环保",      801980: "美容护理"
+  // 中证全指一级行业指数代码 -> 名称（沪市，腾讯 qt 可直接访问）
+  const indexMap = {
+    "000986": "全指能源", "000987": "全指材料", "000988": "全指工业",
+    "000989": "全指可选", "000990": "全指消费", "000991": "全指医药",
+    "000992": "全指金融", "000993": "全指信息", "000994": "全指电信",
+    "000995": "全指公用"
   };
 
-  const codes = Object.keys(swNameMap).map(c => "s_sz" + c);
+  const codes = Object.keys(indexMap).map(c => "sh" + c);
   const apiUrl = "http://qt.gtimg.cn/q=" + codes.join(",");
 
   try {
@@ -157,8 +150,8 @@ async function handleSectorQuote(env) {
       if (!match) continue;
 
       // 提取纯数字代码
-      const codeKey = match[1].replace(/^s_sz/, "");
-      const name = swNameMap[codeKey];
+      const codeKey = match[1].replace(/^sh/, "");
+      const name = indexMap[codeKey];
       if (!name) continue;
 
       const fields = match[2].split("~");
@@ -212,28 +205,22 @@ async function handleSectorQuote(env) {
 // 北向行业增持排行（东财 datacenter，日级）+ D1 存储
 // ============================================================
 async function handleNorthSectorRank(env) {
-  const apiUrl = "https://datacenter-web.eastmoney.com/api/data/v1/get";
-
-  // 取最近7天有数据的交易日
-  const now = new Date();
-  const maxDate = now.toISOString().slice(0, 10);
-  const sevenDaysAgo = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
-  const filterStr = `(HOLD_DATE>='${sevenDaysAgo}')`;
+  // 东财 datacenter 北向行业增持排行（可能因接口变更暂时不可用）
+  const baseUrl = "https://datacenter-web.eastmoney.com/api/data/v1/get";
+  // 手动拼接 URL 避免 URLSearchParams 对 filter 内 = 号的编码问题
+  const url = baseUrl +
+    "?reportName=RPT_MUTUAL_BOARD_HOLDRANK_WEB" +
+    "&columns=ALL" +
+    "&sortColumns=ADD_MARKET_CAP" +
+    "&sortTypes=-1" +
+    "&pageSize=50" +
+    "&pageNumber=1" +
+    "&source=WEB" +
+    "&client=WEB" +
+    "&filter=(BOARD_TYPE%3D%22042%22)";
 
   try {
-    const params = new URLSearchParams({
-      sortColumns: "ADD_MARKET_CAP",
-      sortTypes: "-1",
-      pageSize: "50",
-      pageNumber: "1",
-      columns: "ALL",
-      source: "WEB",
-      client: "WEB",
-      reportName: "RPT_HY_MUTUAL_MARKET_STA",
-      filter: filterStr
-    });
-
-    const resp = await fetch(`${apiUrl}?${params}`, {
+    const resp = await fetch(url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "Referer": "https://data.eastmoney.com/"
@@ -244,20 +231,11 @@ async function handleNorthSectorRank(env) {
     let data = json?.result?.data || [];
 
     if (data.length === 0) {
-      return jsonResponse({ success: false, error: "北向行业增持数据暂不可用" });
+      return jsonResponse({ success: false, error: "北向行业增持数据源维护中（东财接口变更）" });
     }
 
-    // 按 HOLD_DATE 降序去重，每个行业取最新一条
-    const seen = new Set();
-    data = data.filter(item => {
-      const key = item.BOARD_NAME;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-
     const result = data.map((item, i) => ({
-      name: item.BOARD_NAME,
+      name: item.BOARD_NAME || item.INDUSTRY_NAME || "",
       holdMarketCap: parseFloat(item.HOLD_MARKET_CAP) || 0,
       holdPct: parseFloat(item.HOLD_MARKET_RATE) || 0,
       changePct: parseFloat(item.CHANGE_RATE) || 0,
@@ -285,7 +263,7 @@ async function handleNorthSectorRank(env) {
 
     return jsonResponse({ success: true, data: result });
   } catch (e) {
-    return jsonResponse({ success: false, error: e.message }, 500);
+    return jsonResponse({ success: false, error: "北向行业增持数据源维护中（东财接口变更）" }, 500);
   }
 }
 

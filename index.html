@@ -128,7 +128,7 @@
     </div>
     <div id="sectorQuotePanel">
       <table>
-        <thead><tr><th>排名</th><th>板块</th><th>涨跌幅</th><th>主力净流入</th></tr></thead>
+        <thead><tr><th>排名</th><th>板块</th><th>涨跌幅</th></tr></thead>
         <tbody id="sectorQuoteBody"></tbody>
       </table>
     </div>
@@ -256,7 +256,7 @@ async function loadSectorQuote() {
     const container = document.getElementById("sectorQuoteBody");
 
     if (!json.success) {
-      container.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--text2);padding:20px">${json.error || "数据加载失败"}</td></tr>`;
+      container.innerHTML = `<tr><td colspan="3" style="text-align:center;color:var(--text2);padding:20px">${json.error || "数据加载失败"}</td></tr>`;
       document.getElementById("sectorViewAll").style.display = "none";
       return;
     }
@@ -275,15 +275,12 @@ function renderSectorTable(data, expanded) {
 
   container.innerHTML = rows.map((item, i) => {
     const changeClass = item.changePct >= 0 ? "up" : "down";
-    const mainInflowYi = item.mainInflow / 1e8;
-    const inflowClass = mainInflowYi >= 0 ? "up" : "down";
 
     return `
       <tr>
         <td style="color:var(--text2);width:32px">${i + 1}</td>
         <td>${item.name}</td>
         <td class="${changeClass}">${item.changePct > 0 ? '+' : ''}${item.changePct.toFixed(2)}%</td>
-        <td class="${inflowClass}">${mainInflowYi >= 0 ? '+' : ''}${mainInflowYi.toFixed(2)} 亿</td>
       </tr>
     `;
   }).join("");
