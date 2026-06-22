@@ -22,6 +22,9 @@ export default {
     if (path === "/api/ai/suggestion") {
       return handleAISuggestion(env);
     }
+    if (path === "/api/data/snapshot") {
+      return handleDataSnapshot(env, url);
+    }
 
     return env.ASSETS.fetch(request);
   }
@@ -481,6 +484,94 @@ async function handleAISuggestion(env) {
         },
         suggestions,
         positionAdvice
+      }
+    });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 数据快照（供外部 Agent / 定时报告 fetch，返回多日汇总）
+// 用法: /api/data/snapshot?days=5
+// ============================================================
+async function handleDataSnapshot(env, url) {
+  if (!env.DB) {
+    return jsonResponse({ success: false, error: "D1 未绑定" }, 500);
+  }
+
+  const days = parseInt(url.searchParams.get("days") || "3", 10);
+
+  try {
+    // 1. 北向资金按日期汇总
+    const flowRows = await env.DB.prepare(
+      `SELECT DATE(timestamp) as date, SUM(total) as day_total, COUNT(*) as ticks
+       FROM north_flow
+       WHERE timestamp >= datetime('now', ? || ' days', 'localtime')
+       GROUP BY DATE(timestamp)
+       ORDER BY date DESC`
+    ).bind(`-${days}`).all();
+
+    // 2. 行业板块最新一天 + 前一天对比
+    const sectorRows = await env.DB.prepare(
+      `SELECT date, code, name, change_pct
+       FROM sector_quote
+       WHERE date >= date('now', ? || ' days', 'localtime')
+       ORDER BY date DESC, change_pct DESC`
+    ).bind(`-${days}`).all();
+
+    // 构建行业按日期分组
+    const sectorByDate = {};
+    if (sectorRows && sectorRows.results) {
+      for (const r of sectorRows.results) {
+        if (!sectorByDate[r.date]) sectorByDate[r.date] = [];
+        sectorByDate[r.date].push({
+          code: r.code,
+          name: r.name,
+          changePct: r.change_pct
+        });
+      }
+    }
+
+    const dates = Object.keys(sectorByDate).sort().reverse();
+    const latestDate = dates[0] || "";
+    const prevDate = dates[1] || "";
+
+    // 当日与前日对比
+    const comparison = [];
+    if (latestDate && prevDate) {
+      const latestMap = {};
+      sectorByDate[latestDate].forEach(s => { latestMap[s.code] = s; });
+      sectorByDate[prevDate].forEach(s => {
+        const cur = latestMap[s.code];
+        if (cur) {
+          comparison.push({
+            name: cur.name,
+            code: cur.code,
+            today: cur.changePct,
+            yesterday: s.changePct,
+            delta: +(cur.changePct - s.changePct).toFixed(2)
+          });
+        }
+      });
+      comparison.sort((a, b) => b.delta - a.delta);
+    }
+
+    return jsonResponse({
+      success: true,
+      data: {
+        generatedAt: new Date().toISOString(),
+        days,
+        northFlow: (flowRows && flowRows.results) ? flowRows.results.map(r => ({
+          date: r.date,
+          total: +(parseFloat(r.day_total) / 1e8).toFixed(2),
+          ticks: r.ticks
+        })) : [],
+        sectors: {
+          latest: sectorByDate[latestDate] || [],
+          byDate: sectorByDate,
+          comparison: comparison.slice(0, 8)  // 变化最大的前8个
+        }
       }
     });
   } catch (e) {

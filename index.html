@@ -141,9 +141,9 @@
     <div class="view-all-link" id="sectorViewAll" style="display:none" onclick="toggleSectorExpand()">查看全部 ▾</div>
   </div>
 
-  <!-- AI 操作推断 -->
+  <!-- 操作推断 -->
   <div class="card">
-    <h2>AI 操作推断</h2>
+    <h2>操作推断</h2>
     <div id="aiSuggestion">
       <div style="color:var(--text2);padding:20px;text-align:center">分析中...</div>
     </div>
@@ -368,7 +368,7 @@ async function loadETFList() {
 }
 
 // --- Tab 切换 ---
-// --- AI 操作推断 ---
+// --- 操作推断 ---
 async function loadAISuggestion() {
   try {
     const resp = await fetch("/api/ai/suggestion");
@@ -411,7 +411,7 @@ async function loadAISuggestion() {
     container.innerHTML = html;
   } catch (e) {
     document.getElementById("aiSuggestion").innerHTML = `<div style="color:var(--text2);padding:20px;text-align:center">分析失败</div>`;
-    console.error("AI建议加载失败:", e);
+    console.error("操作推断加载失败:", e);
   }
 }
 
