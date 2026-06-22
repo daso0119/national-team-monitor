@@ -185,6 +185,41 @@ let sectorExpanded = false;
 let sectorFullData = [];
 let currentSectorTab = "quote";
 
+// 申万一级 → 主要子板块映射（用于悬停提示）
+const SUB_SECTORS = {
+  "电子": "半导体、元件、消费电子、光学光电子、电子化学品",
+  "医药生物": "化学制药、中药、生物制品、医疗器械、医疗服务",
+  "电力设备": "光伏设备、风电设备、电池、电网设备",
+  "计算机": "软件开发、IT服务、计算机设备",
+  "食品饮料": "白酒、调味品、乳制品、休闲食品",
+  "汽车": "乘用车、商用车、汽车零部件",
+  "机械设备": "通用设备、专用设备、自动化设备、轨交设备",
+  "基础化工": "化学原料、化学制品、农化制品",
+  "有色金属": "工业金属、能源金属、贵金属、小金属",
+  "国防军工": "航空装备、航天装备、地面兵装、军工电子",
+  "非银金融": "证券、保险、多元金融",
+  "银行": "国有大行、股份行、城商行、农商行",
+  "房地产": "房地产开发、房地产服务",
+  "建筑装饰": "房屋建设、基建工程、专业工程",
+  "交通运输": "航空运输、航运、铁路公路、物流",
+  "公用事业": "电力、燃气、水务",
+  "煤炭": "动力煤、焦煤、焦炭",
+  "石油石化": "油气开采、油服工程、炼化化工",
+  "钢铁": "普钢、特钢、冶钢原料",
+  "通信": "通信服务、通信设备",
+  "传媒": "游戏、广告营销、影视院线、出版",
+  "社会服务": "旅游及景区、酒店餐饮、教育",
+  "商贸零售": "百货、超市、电商、贸易",
+  "纺织服饰": "品牌服饰、纺织制造、饰品",
+  "轻工制造": "造纸、包装印刷、家居用品、文娱用品",
+  "家用电器": "白电、黑电、小家电、家电零部件",
+  "农林牧渔": "种植业、养殖业、饲料、农产品加工",
+  "美容护理": "化妆品、医美、个护用品",
+  "建筑材料": "水泥、玻璃玻纤、装修建材",
+  "环保": "环保设备、固废治理、水务治理",
+  "综合": "综合类"
+};
+
 // --- 北向资金 ---
 async function loadNorthFlow() {
   try {
@@ -310,11 +345,12 @@ function renderSectorTable(data, expanded) {
     const leadStock = item.leadStock
       ? `${item.leadStock.name} <span class="${item.leadStock.changePct >= 0 ? 'up' : 'down'}" style="font-size:11px">${item.leadStock.changePct > 0 ? '+' : ''}${item.leadStock.changePct.toFixed(2)}%</span>`
       : "-";
+    const subs = SUB_SECTORS[item.name] || "";
 
     return `
       <tr>
         <td style="color:var(--text2);width:24px;font-size:12px">${i + 1}</td>
-        <td style="white-space:nowrap;font-weight:500">${item.name}</td>
+        <td style="white-space:nowrap;font-weight:500"${subs ? ` title="${subs}"` : ""}>${item.name}</td>
         <td>${fmt(item.changePct)}</td>
         <td>${fmt(item.changeD5)}</td>
         <td>${fmt(item.changeD20)}</td>

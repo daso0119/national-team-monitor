@@ -230,11 +230,11 @@ async function handleConceptQuote(env) {
       return jsonResponse({ success: false, error: json.msg || "数据不可用" });
     }
 
-    // 过滤出核心赛道，按排名保持顺序
+    // 过滤出核心赛道（keyword 模糊匹配，兼容"芯片概念""新能源汽车"等变体）
     const allList = json.data.rank_list;
     const result = [];
     for (const r of allList) {
-      if (TARGET_CONCEPTS.includes(r.name)) {
+      if (TARGET_CONCEPTS.some(kw => r.name.includes(kw))) {
         result.push({
           code: r.code || "",
           name: r.name,
