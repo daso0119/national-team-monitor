@@ -16,6 +16,9 @@ export default {
     if (path === "/api/sector/quote") {
       return handleSectorQuote(env);
     }
+    if (path === "/api/sector/gn") {
+      return handleConceptQuote(env);
+    }
     if (path === "/api/north-sector/rank") {
       return handleNorthSectorRank(env);
     }
@@ -187,6 +190,77 @@ async function handleSectorQuote(env) {
         }
       } catch (e) { /* 静默 */ }
     }
+
+    return jsonResponse({ success: true, data: result, count: result.length });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 核心概念赛道（腾讯 rank API → 精选 15 个关键细分板块）
+// 对标 ETF / 主动基金持仓方向
+// ============================================================
+async function handleConceptQuote(env) {
+  // 精选核心赛道，对标主流 ETF 与主动基金持仓方向
+  const TARGET_CONCEPTS = [
+    "半导体", "芯片", "新能源车", "光伏", "白酒", "军工",
+    "医药", "证券", "银行", "汽车整车", "人工智能",
+    "消费电子", "创新药", "红利低波", "机器人"
+  ];
+
+  const apiUrl = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank" +
+    "?board_type=gn&sort_type=priceChange&direct=down&offset=0&count=200";
+
+  try {
+    const resp = await fetch(apiUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "application/json",
+        "Referer": "https://gu.qq.com/"
+      }
+    });
+
+    if (!resp.ok) {
+      return jsonResponse({ success: false, error: `上游返回 ${resp.status}` }, 502);
+    }
+
+    const json = await resp.json();
+    if (json.code !== 0 || !json.data || !json.data.rank_list) {
+      return jsonResponse({ success: false, error: json.msg || "数据不可用" });
+    }
+
+    // 过滤出核心赛道，按排名保持顺序
+    const allList = json.data.rank_list;
+    const result = [];
+    for (const r of allList) {
+      if (TARGET_CONCEPTS.includes(r.name)) {
+        result.push({
+          code: r.code || "",
+          name: r.name,
+          changePct: parseFloat(r.zdf) || 0,
+          changeD5: parseFloat(r.zdf_d5) || 0,
+          changeD20: parseFloat(r.zdf_d20) || 0,
+          changeYtd: parseFloat(r.zdf_y) || 0,
+          mainInflow: parseFloat(r.zljlr) || 0,
+          mainInflowD5: parseFloat(r.zljlr_d5) || 0,
+          turnover: parseFloat(r.turnover) || 0,
+          advDecline: r.zgb || "",
+          leadStock: r.lzg ? {
+            code: r.lzg.code,
+            name: r.lzg.name,
+            changePct: parseFloat(r.lzg.zdf) || 0
+          } : null
+        });
+      }
+    }
+
+    if (result.length === 0) {
+      return jsonResponse({ success: false, error: "概念板块数据尚未更新" });
+    }
+
+    // 按今日涨跌幅降序
+    result.sort((a, b) => b.changePct - a.changePct);
 
     return jsonResponse({ success: true, data: result, count: result.length });
   } catch (e) {
