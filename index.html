@@ -130,7 +130,15 @@ async function loadNorthFlow() {
   try {
     const resp = await fetch("/api/north-flow/realtime");
     const json = await resp.json();
-    if (!json.success || !json.data) return;
+    const container = document.getElementById("northSummary");
+
+    if (!json.success || !json.data || json.data.length === 0) {
+      container.innerHTML = `<div style="color:var(--text2);padding:40px 0;text-align:center">${
+        json.error || "非交易时段暂无北向资金数据，请于交易日 9:30-15:00 查看"
+      }</div>`;
+      if (northChart) { northChart.destroy(); northChart = null; }
+      return;
+    }
 
     const data = json.data;
     const labels = data.map(d => d.time.slice(11, 16)); // HH:mm
@@ -138,7 +146,7 @@ async function loadNorthFlow() {
 
     // 摘要
     const summary = json.summary;
-    document.getElementById("northSummary").innerHTML = `
+    container.innerHTML = `
       <div class="summary-item">
         <div class="label">沪股通</div>
         <div class="value ${summary.sh >= 0 ? 'up' : 'down'}">${(summary.sh / 1e8).toFixed(2)} 亿</div>
@@ -216,7 +224,11 @@ async function loadETFList() {
   try {
     const resp = await fetch("/api/etf/list");
     const json = await resp.json();
-    if (!json.success) return;
+    const container = document.getElementById("etfTable");
+    if (!json.success) {
+      container.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text2);padding:20px">${json.error || "数据加载失败"}</td></tr>`;
+      return;
+    }
 
     const rows = json.data.map(item => {
       const changeClass = item.changePct >= 0 ? "up" : "down";
@@ -239,7 +251,7 @@ async function loadETFList() {
       `;
     });
 
-    document.getElementById("etfTable").innerHTML = rows.join("");
+    container.innerHTML = rows.join("");
   } catch (e) {
     console.error("ETF列表加载失败:", e);
   }

@@ -3,23 +3,20 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    // API routes
     if (path === "/api/north-flow/realtime") {
       return handleNorthFlowRealtime();
-    }
-    if (path === "/api/north-flow/history") {
-      return handleNorthFlowHistory(url);
     }
     if (path === "/api/etf/list") {
       return handleETFList();
     }
 
-    // Static assets - let Pages handle them
     return env.ASSETS.fetch(request);
   }
 };
 
-// --- 北向资金实时分钟级数据 ---
+// ============================================================
+// 北向资金实时（东方财富 push2，加强 UA 模拟）
+// ============================================================
 async function handleNorthFlowRealtime() {
   const apiUrl = "https://push2.eastmoney.com/api/qt/kamt.rtmin/get" +
     "?fields1=f1,f3" +
@@ -28,15 +25,28 @@ async function handleNorthFlowRealtime() {
   try {
     const resp = await fetch(apiUrl, {
       headers: {
-        "User-Agent": "Mozilla/5.0",
-        "Referer": "https://data.eastmoney.com/"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "Referer": "https://data.eastmoney.com/hsgt/index.html",
+        "Origin": "https://data.eastmoney.com"
       }
     });
-    const data = await resp.json();
 
-    // data.data.s2n (沪股通), data.data.s4n (深股通)
-    // fields: f51=时间, f52=沪股通净流入, f54=深股通净流入, f56=合计
+    const text = await resp.text();
+
+    // 检查是否返回了 HTML 错误页
+    if (text.startsWith("<") || text.includes("error code")) {
+      return jsonResponse({
+        success: false,
+        error: "东方财富接口暂不可用（非交易时段或IP受限），请交易时段重试",
+        raw: text.slice(0, 200)
+      }, 502);
+    }
+
+    const data = JSON.parse(text);
     const lines = data?.data?.s2n || [];
+
     const result = lines.map(line => {
       const parts = line.split(",");
       return {
@@ -61,96 +71,59 @@ async function handleNorthFlowRealtime() {
   }
 }
 
-// --- 北向资金历史日K ---
-async function handleNorthFlowHistory(url) {
-  const days = parseInt(url.searchParams.get("days") || "30");
-  const apiUrl = "https://push2his.eastmoney.com/api/qt/stock/fflow/kline/get" +
-    "?secid=1.000001" +
-    "&secid2=0.399001" +
-    "&klt=101" +
-    `&lmt=${days}` +
-    "&fields1=f1,f2,f3,f7" +
-    "&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63";
-
-  try {
-    const resp = await fetch(apiUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0",
-        "Referer": "https://data.eastmoney.com/"
-      }
-    });
-    const data = await resp.json();
-    const lines = data?.data?.klines || [];
-    const result = lines.map(line => {
-      const parts = line.split(",");
-      return {
-        date: parts[0],
-        mainNet: parseFloat(parts[1]) || 0,       // 主力净流入
-        smallNet: parseFloat(parts[2]) || 0,      // 小单净流入
-        midNet: parseFloat(parts[3]) || 0,        // 中单净流入
-        largeNet: parseFloat(parts[4]) || 0,      // 大单净流入
-        superLargeNet: parseFloat(parts[5]) || 0, // 超大单净流入
-        shClose: parseFloat(parts[11]) || 0,
-        szClose: parseFloat(parts[13]) || 0
-      };
-    });
-
-    return jsonResponse({ success: true, data: result });
-  } catch (e) {
-    return jsonResponse({ success: false, error: e.message }, 500);
-  }
-}
-
-// --- 核心 ETF 列表（份额、净值） ---
+// ============================================================
+// 核心 ETF 行情（腾讯财经接口，对 Workers 友好）
+// ============================================================
 async function handleETFList() {
-  // 重点监控 ETF 代码
   const targetCodes = [
-    "510300", // 华泰柏瑞沪深300
-    "510050", // 华夏上证50
-    "588000", // 易方达科创50
-    "512100", // 南方中证1000
-    "159919", // 易方达沪深300
-    "510500", // 南方中证500
-    "159845", // 华夏中证1000
-    "512480", // 国联安半导体
-    "512880", // 国泰证券ETF
-    "159995"  // 华夏芯片ETF
+    "sh510300", "sh510050", "sh588000", "sh512100",
+    "sz159919", "sh510500", "sz159845", "sh512480",
+    "sh512880", "sz159995"
   ];
 
-  const apiUrl = "https://push2.eastmoney.com/api/qt/clist/get" +
-    "?pn=1&pz=500&po=1&np=1" +
-    "&ut=bd1d9ddb04089700cf9c27f6f7426281" +
-    "&fltt=2&invt=2" +
-    "&fid=f3" +
-    "&fs=b:MK0021,b:MK0022,b:MK0023,b:MK0024" +
-    "&fields=f2,f3,f4,f12,f14,f15,f16,f17,f18,f20,f21";
+  const apiUrl = "http://qt.gtimg.cn/q=" + targetCodes.join(",");
 
   try {
     const resp = await fetch(apiUrl, {
       headers: {
-        "User-Agent": "Mozilla/5.0",
-        "Referer": "https://quote.eastmoney.com/"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "*/*",
+        "Referer": "https://gu.qq.com/"
       }
     });
-    const data = await resp.json();
-    const allETFs = data?.data?.diff || [];
 
-    // 筛选目标 ETF 并格式化
-    const result = allETFs
-      .filter(item => targetCodes.includes(item.f12))
-      .map(item => ({
-        code: item.f12,
-        name: item.f14,
-        price: item.f2,           // 最新价
-        changePct: item.f3,       // 涨跌幅 %
-        change: item.f4,          // 涨跌额
-        high: item.f15,           // 最高
-        low: item.f16,            // 最低
-        open: item.f17,           // 开盘
-        volume: item.f18,         // 成交量
-        turnover: item.f20,       // 成交额
-        marketCap: item.f21       // 总市值
-      }));
+    // 腾讯返回的是 GBK 编码
+    const buffer = await resp.arrayBuffer();
+    const text = new TextDecoder("gbk").decode(buffer);
+
+    // 腾讯行情格式 (已验证字段索引):
+    // [1]=名称  [2]=代码  [3]=最新价  [5]=今开  [6]=成交量(手)
+    // [31]=涨跌额  [32]=涨跌幅%  [33]=最高  [34]=最低
+    // [37]=成交额(万元)  [44]=总市值(亿元)
+
+    const lines = text.trim().split("\n");
+    const result = [];
+
+    for (const line of lines) {
+      const match = line.match(/v_(\w+)="(.+)"/);
+      if (!match) continue;
+
+      const fields = match[2].split("~");
+
+      result.push({
+        code: fields[2],
+        name: fields[1],
+        price: parseFloat(fields[3]) || 0,
+        changePct: parseFloat(fields[32]) || 0,
+        change: parseFloat(fields[31]) || 0,
+        high: parseFloat(fields[33]) || 0,
+        low: parseFloat(fields[34]) || 0,
+        open: parseFloat(fields[5]) || 0,
+        volume: parseFloat(fields[6]) || 0,       // 手
+        turnover: (parseFloat(fields[37]) || 0) / 1e4,  // 万→亿
+        marketCap: parseFloat(fields[44]) || 0           // 已是亿元
+      });
+    }
 
     return jsonResponse({ success: true, data: result });
   } catch (e) {
