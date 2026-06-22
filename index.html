@@ -68,6 +68,26 @@
   }
   .badge-large { background: rgba(239,83,80,0.15); color: var(--red); }
   .badge-buy { background: rgba(38,166,154,0.15); color: var(--green); }
+  .badge-neutral { background: rgba(136,136,170,0.15); color: var(--text2); }
+
+  .tab-bar {
+    display: flex; gap: 4px; margin-bottom: 14px; background: rgba(255,255,255,0.03);
+    border-radius: 6px; padding: 4px;
+  }
+  .tab-btn {
+    flex: 1; padding: 6px 0; border: none; border-radius: 4px;
+    background: transparent; color: var(--text2); font-size: 13px;
+    cursor: pointer; transition: all 0.2s;
+  }
+  .tab-btn.active {
+    background: rgba(66,165,245,0.15); color: var(--blue); font-weight: 600;
+  }
+
+  .view-all-link {
+    display: block; text-align: center; margin-top: 10px;
+    font-size: 12px; color: var(--blue); cursor: pointer;
+    user-select: none;
+  }
 
   .footnote { margin-top: 20px; text-align: center; font-size: 12px; color: var(--text2); }
   .footnote a { color: var(--blue); text-decoration: none; }
@@ -100,30 +120,47 @@
     </div>
   </div>
 
+  <!-- 行业板块涨跌 + 北向行业增持 (双列) -->
+  <div class="card">
+    <div class="tab-bar">
+      <button class="tab-btn active" id="tabQuote" onclick="switchSectorTab('quote')">行业板块涨跌</button>
+      <button class="tab-btn" id="tabNorth" onclick="switchSectorTab('north')">北向行业增持</button>
+    </div>
+    <div id="sectorQuotePanel">
+      <table>
+        <thead><tr><th>排名</th><th>板块</th><th>涨跌幅</th><th>主力净流入</th></tr></thead>
+        <tbody id="sectorQuoteBody"></tbody>
+      </table>
+    </div>
+    <div id="northSectorPanel" style="display:none">
+      <table>
+        <thead><tr><th>排名</th><th>板块</th><th>持股市值(亿)</th><th>持股占比</th><th>变动</th></tr></thead>
+        <tbody id="northSectorBody"></tbody>
+      </table>
+    </div>
+    <div class="view-all-link" id="sectorViewAll" style="display:none" onclick="toggleSectorExpand()">查看全部 50 个行业 ▾</div>
+  </div>
+
   <!-- 核心 ETF -->
-  <div class="card full">
-    <h2>国家队核心 ETF 监控</h2>
+  <div class="card">
+    <h2>国家队核心 ETF</h2>
     <table>
-      <thead>
-        <tr>
-          <th>代码</th><th>名称</th><th>最新价</th><th>涨跌幅</th>
-          <th>成交额(亿)</th><th>总市值(亿)</th><th>信号</th>
-        </tr>
-      </thead>
+      <thead><tr><th>代码</th><th>名称</th><th>最新价</th><th>涨跌幅</th><th>信号</th></tr></thead>
       <tbody id="etfTable"></tbody>
     </table>
   </div>
 </div>
 
 <div class="footnote">
-  数据来源：同花顺（北向资金）/ 腾讯财经（ETF行情） | 北向资金每分钟更新 | ETF 行情实时刷新
-  <br>提示：ETF份额变动仅在交易日盘后更新，加入 D1 后可追踪历史趋势
+  数据来源：同花顺（北向资金）/ 腾讯财经（ETF行情）/ 东方财富（行业板块） | 北向资金每分钟更新 | 行业数据盘后日更
 </div>
 
 <script>
-const REFRESH_INTERVAL = 60000; // 60秒
-
+const REFRESH_INTERVAL = 60000;
 let northChart = null;
+let sectorExpanded = false;
+let sectorFullData = [];
+let currentSectorTab = "quote";
 
 // --- 北向资金 ---
 async function loadNorthFlow() {
@@ -134,17 +171,16 @@ async function loadNorthFlow() {
 
     if (!json.success || !json.data || json.data.length === 0) {
       container.innerHTML = `<div style="color:var(--text2);padding:40px 0;text-align:center">${
-        json.error || "非交易时段暂无北向资金数据，请于交易日 9:30-15:00 查看"
+        json.error || "非交易时段暂无北向资金数据"
       }</div>`;
       if (northChart) { northChart.destroy(); northChart = null; }
       return;
     }
 
     const data = json.data;
-    const labels = data.map(d => d.time.slice(11, 16)); // HH:mm
-    const totals = data.map(d => d.total / 1e8);       // 转亿元
+    const labels = data.map(d => d.time.slice(11, 16));
+    const totals = data.map(d => d.total / 1e8);
 
-    // 摘要
     const summary = json.summary;
     container.innerHTML = `
       <div class="summary-item">
@@ -161,7 +197,6 @@ async function loadNorthFlow() {
       </div>
     `;
 
-    // 图表
     const ctx = document.getElementById("northChart").getContext("2d");
     if (northChart) northChart.destroy();
 
@@ -191,14 +226,9 @@ async function loadNorthFlow() {
         plugins: {
           legend: { display: true, labels: { color: "#8888aa", font: { size: 11 } } },
           tooltip: {
-            backgroundColor: "#1a1d28",
-            titleColor: "#e0e0e0",
-            bodyColor: "#e0e0e0",
-            borderColor: "#2a2d3a",
-            borderWidth: 1,
-            callbacks: {
-              label: ctx => `净流入: ${ctx.parsed.y.toFixed(2)} 亿元`
-            }
+            backgroundColor: "#1a1d28", titleColor: "#e0e0e0", bodyColor: "#e0e0e0",
+            borderColor: "#2a2d3a", borderWidth: 1,
+            callbacks: { label: ctx => `净流入: ${ctx.parsed.y.toFixed(2)} 亿元` }
           }
         },
         scales: {
@@ -213,10 +243,86 @@ async function loadNorthFlow() {
         }
       }
     });
+  } catch (e) { console.error("北向资金加载失败:", e); }
+}
 
-  } catch (e) {
-    console.error("北向资金加载失败:", e);
-  }
+// --- 行业板块涨跌 ---
+async function loadSectorQuote() {
+  try {
+    const resp = await fetch("/api/sector/quote");
+    const json = await resp.json();
+    const container = document.getElementById("sectorQuoteBody");
+
+    if (!json.success) {
+      container.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--text2);padding:20px">${json.error || "数据加载失败"}</td></tr>`;
+      document.getElementById("sectorViewAll").style.display = "none";
+      return;
+    }
+
+    const data = json.data;
+    sectorFullData = data;
+
+    renderSectorTable(data, false);
+    document.getElementById("sectorViewAll").style.display = data.length > 10 ? "block" : "none";
+  } catch (e) { console.error("行业板块加载失败:", e); }
+}
+
+function renderSectorTable(data, expanded) {
+  const rows = expanded ? data : data.slice(0, 10);
+  const container = document.getElementById("sectorQuoteBody");
+
+  container.innerHTML = rows.map((item, i) => {
+    const changeClass = item.changePct >= 0 ? "up" : "down";
+    const mainInflowYi = item.mainInflow / 1e8;
+    const inflowClass = mainInflowYi >= 0 ? "up" : "down";
+
+    return `
+      <tr>
+        <td style="color:var(--text2);width:32px">${i + 1}</td>
+        <td>${item.name}</td>
+        <td class="${changeClass}">${item.changePct > 0 ? '+' : ''}${item.changePct.toFixed(2)}%</td>
+        <td class="${inflowClass}">${mainInflowYi >= 0 ? '+' : ''}${mainInflowYi.toFixed(2)} 亿</td>
+      </tr>
+    `;
+  }).join("");
+
+  document.getElementById("sectorViewAll").textContent = expanded
+    ? "收起 ▴"
+    : `查看全部 ${sectorFullData.length} 个行业 ▾`;
+}
+
+function toggleSectorExpand() {
+  sectorExpanded = !sectorExpanded;
+  renderSectorTable(sectorFullData, sectorExpanded);
+}
+
+// --- 北向行业增持 ---
+async function loadNorthSectorRank() {
+  try {
+    const resp = await fetch("/api/north-sector/rank");
+    const json = await resp.json();
+    const container = document.getElementById("northSectorBody");
+
+    if (!json.success) {
+      container.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text2);padding:20px">${json.error || "数据加载失败"}</td></tr>`;
+      return;
+    }
+
+    container.innerHTML = json.data.slice(0, 10).map(item => {
+      const changeClass = item.changePct >= 0 ? "up" : "down";
+      const holdCapYi = item.holdMarketCap / 1e8;
+
+      return `
+        <tr>
+          <td style="color:var(--text2);width:32px">${item.rank}</td>
+          <td>${item.name}</td>
+          <td>${holdCapYi.toFixed(0)}</td>
+          <td>${item.holdPct.toFixed(2)}%</td>
+          <td class="${changeClass}">${item.changePct > 0 ? '+' : ''}${item.changePct.toFixed(2)}%</td>
+        </tr>
+      `;
+    }).join("");
+  } catch (e) { console.error("北向行业增持加载失败:", e); }
 }
 
 // --- 核心 ETF ---
@@ -226,17 +332,17 @@ async function loadETFList() {
     const json = await resp.json();
     const container = document.getElementById("etfTable");
     if (!json.success) {
-      container.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text2);padding:20px">${json.error || "数据加载失败"}</td></tr>`;
+      container.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text2);padding:20px">${json.error || "数据加载失败"}</td></tr>`;
       return;
     }
 
-    const rows = json.data.map(item => {
+    container.innerHTML = json.data.map(item => {
       const changeClass = item.changePct >= 0 ? "up" : "down";
       const signalHtml = item.changePct > 1
         ? '<span class="badge badge-large">放量</span>'
         : item.changePct < -1
           ? '<span class="badge badge-buy">关注</span>'
-          : '<span style="color:#888">—</span>';
+          : '<span class="badge badge-neutral">—</span>';
 
       return `
         <tr>
@@ -244,31 +350,35 @@ async function loadETFList() {
           <td>${item.name}</td>
           <td>${item.price.toFixed(3)}</td>
           <td class="${changeClass}">${item.changePct > 0 ? '+' : ''}${item.changePct.toFixed(2)}%</td>
-          <td>${(item.turnover / 1e8).toFixed(2)}</td>
-          <td>${(item.marketCap / 1e8).toFixed(0)}</td>
           <td>${signalHtml}</td>
         </tr>
       `;
-    });
+    }).join("");
+  } catch (e) { console.error("ETF列表加载失败:", e); }
+}
 
-    container.innerHTML = rows.join("");
-  } catch (e) {
-    console.error("ETF列表加载失败:", e);
-  }
+// --- Tab 切换 ---
+function switchSectorTab(tab) {
+  currentSectorTab = tab;
+  document.getElementById("tabQuote").classList.toggle("active", tab === "quote");
+  document.getElementById("tabNorth").classList.toggle("active", tab === "north");
+
+  document.getElementById("sectorQuotePanel").style.display = tab === "quote" ? "block" : "none";
+  document.getElementById("northSectorPanel").style.display = tab === "north" ? "block" : "none";
+  document.getElementById("sectorViewAll").style.display = tab === "quote" ? "block" : "none";
 }
 
 // --- 状态更新 ---
 function updateStatus() {
   const now = new Date();
-  document.getElementById("updateTime").textContent =
-    now.toLocaleTimeString("zh-CN", { hour12: false });
+  document.getElementById("updateTime").textContent = now.toLocaleTimeString("zh-CN", { hour12: false });
   document.getElementById("statusText").textContent = "在线";
   document.getElementById("statusDot").className = "dot live";
 }
 
 // --- 初始化 ---
 async function refresh() {
-  await Promise.all([loadNorthFlow(), loadETFList()]);
+  await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadNorthSectorRank()]);
   updateStatus();
 }
 

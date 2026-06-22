@@ -2,6 +2,11 @@ name = "national-team-monitor"
 main = "_worker.js"
 compatibility_date = "2025-06-01"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "national-team-db"
+database_id = ""
+
 [site]
 bucket = "./"
 

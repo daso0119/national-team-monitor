@@ -3,11 +3,21 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // ---- API 路由 ----
     if (path === "/api/north-flow/realtime") {
-      return handleNorthFlowRealtime();
+      return handleNorthFlowRealtime(env);
+    }
+    if (path === "/api/north-flow/history") {
+      return handleNorthFlowHistory(env, url);
     }
     if (path === "/api/etf/list") {
       return handleETFList();
+    }
+    if (path === "/api/sector/quote") {
+      return handleSectorQuote(env);
+    }
+    if (path === "/api/north-sector/rank") {
+      return handleNorthSectorRank(env);
     }
 
     return env.ASSETS.fetch(request);
@@ -15,9 +25,9 @@ export default {
 };
 
 // ============================================================
-// 北向资金实时（同花顺 hexin.cn，零鉴权低封IP风险）
+// 北向资金实时（同花顺 hexin.cn）+ D1 存储
 // ============================================================
-async function handleNorthFlowRealtime() {
+async function handleNorthFlowRealtime(env) {
   const apiUrl = "https://data.hexin.cn/market/hsgtApi/method/dayChart/";
 
   try {
@@ -32,21 +42,14 @@ async function handleNorthFlowRealtime() {
     });
 
     const text = await resp.text();
-
     let data;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      return jsonResponse({
-        success: false,
-        error: "北向资金数据不可用（非交易时段）",
-        raw: text.slice(0, 200)
-      }, 502);
+    try { data = JSON.parse(text); } catch {
+      return jsonResponse({ success: false, error: "北向资金数据不可用（非交易时段）" }, 502);
     }
 
     const times = data.time || [];
-    const hgt = data.hgt || [];  // 沪股通，亿元
-    const sgt = data.sgt || [];  // 深股通，亿元
+    const hgt = data.hgt || [];
+    const sgt = data.sgt || [];
 
     if (times.length === 0) {
       return jsonResponse({
@@ -57,25 +60,32 @@ async function handleNorthFlowRealtime() {
 
     const result = [];
     for (let i = 0; i < times.length; i++) {
-      const h = (parseFloat(hgt[i]) || 0) * 1e8;  // 亿元→元，与前端除法匹配
+      const h = (parseFloat(hgt[i]) || 0) * 1e8;
       const s = (parseFloat(sgt[i]) || 0) * 1e8;
-      result.push({
-        time: times[i],
-        sh: h,
-        sz: s,
-        total: h + s
-      });
+      result.push({ time: times[i], sh: h, sz: s, total: h + s });
     }
 
     const last = result[result.length - 1];
+
+    // D1: 仅存最新一条（去重：同 timestamp 跳过）
+    if (env.DB) {
+      try {
+        const ts = last.time;
+        const existing = await env.DB.prepare(
+          "SELECT id FROM north_flow WHERE timestamp = ?"
+        ).bind(ts).first();
+        if (!existing) {
+          await env.DB.prepare(
+            "INSERT INTO north_flow (timestamp, hgt, sgt, total) VALUES (?, ?, ?, ?)"
+          ).bind(ts, last.sh, last.sz, last.total).run();
+        }
+      } catch (e) { /* D1 写入失败静默 */ }
+    }
+
     return jsonResponse({
       success: true,
       data: result,
-      summary: {
-        sh: last.sh,
-        sz: last.sz,
-        total: last.total
-      }
+      summary: { sh: last.sh, sz: last.sz, total: last.total }
     });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
@@ -83,7 +93,159 @@ async function handleNorthFlowRealtime() {
 }
 
 // ============================================================
-// 核心 ETF 行情（腾讯财经接口，对 Workers 友好）
+// 北向资金历史（从 D1 读取指定日期范围）
+// ============================================================
+async function handleNorthFlowHistory(env, url) {
+  if (!env.DB) {
+    return jsonResponse({ success: false, error: "D1 未绑定" }, 500);
+  }
+
+  const days = parseInt(url.searchParams.get("days") || "5", 10);
+  try {
+    const rows = await env.DB.prepare(
+      `SELECT timestamp, hgt, sgt, total
+       FROM north_flow
+       WHERE timestamp >= datetime('now', ? || ' days', 'localtime')
+       ORDER BY timestamp ASC`
+    ).bind(`-${days}`).all();
+
+    return jsonResponse({ success: true, data: rows.results || [] });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 行业板块行情（东财 push2，日级）+ D1 存储
+// ============================================================
+async function handleSectorQuote(env) {
+  const eastmoneySector = "https://push2.eastmoney.com/api/qt/clist/get";
+
+  try {
+    const params = new URLSearchParams({
+      pn: "1", pz: "50", po: "1", np: "1",
+      fltt: "2", invt: "2",
+      fid: "f3",
+      fs: "m:90+t2",
+      fields: "f2,f3,f4,f12,f14,f20,f62",
+      ut: "bd1d9ddb04089700cf9c27f6f7426281"
+    });
+
+    const resp = await fetch(`${eastmoneySector}?${params}`, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://data.eastmoney.com/"
+      }
+    });
+
+    const json = await resp.json();
+    const list = json?.data?.diff || [];
+
+    if (list.length === 0) {
+      return jsonResponse({ success: false, error: "行业板块数据暂不可用" });
+    }
+
+    const result = list.map(item => ({
+      code: item.f12,
+      name: item.f14,
+      changePct: parseFloat(item.f3) || 0,
+      change: parseFloat(item.f4) || 0,
+      marketCap: parseFloat(item.f20) || 0,
+      mainInflow: parseFloat(item.f62) || 0
+    }));
+
+    // D1: 每天存一次
+    if (env.DB) {
+      const today = new Date().toISOString().slice(0, 10);
+      try {
+        const existing = await env.DB.prepare(
+          "SELECT id FROM sector_quote WHERE date = ? LIMIT 1"
+        ).bind(today).first();
+        if (!existing) {
+          const stmt = env.DB.prepare(
+            "INSERT INTO sector_quote (date, code, name, change_pct, market_cap, main_inflow) VALUES (?, ?, ?, ?, ?, ?)"
+          );
+          const batch = result.map(r =>
+            stmt.bind(today, r.code, r.name, r.changePct, r.marketCap, r.mainInflow)
+          );
+          await env.DB.batch(batch);
+        }
+      } catch (e) { /* 静默 */ }
+    }
+
+    return jsonResponse({ success: true, data: result });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 北向行业增持排行（东财 datacenter，日级）+ D1 存储
+// ============================================================
+async function handleNorthSectorRank(env) {
+  const apiUrl = "https://datacenter-web.eastmoney.com/api/data/v1/get";
+
+  try {
+    const params = new URLSearchParams({
+      sortColumns: "ADD_MARKET_CAP",
+      sortTypes: "-1",
+      pageSize: "50",
+      pageNumber: "1",
+      columns: "ALL",
+      source: "WEB",
+      client: "WEB",
+      reportName: "RPT_HY_MUTUAL_MARKET_STA"
+    });
+
+    const resp = await fetch(`${apiUrl}?${params}`, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://data.eastmoney.com/"
+      }
+    });
+
+    const json = await resp.json();
+    const data = json?.result?.data || [];
+
+    if (data.length === 0) {
+      return jsonResponse({ success: false, error: "北向行业增持数据暂不可用" });
+    }
+
+    const result = data.map((item, i) => ({
+      name: item.BOARD_NAME,
+      holdMarketCap: parseFloat(item.HOLD_MARKET_CAP) || 0,
+      holdPct: parseFloat(item.HOLD_MARKET_RATE) || 0,
+      changePct: parseFloat(item.CHANGE_RATE) || 0,
+      rank: i + 1
+    }));
+
+    // D1: 每天存一次
+    if (env.DB) {
+      const today = new Date().toISOString().slice(0, 10);
+      try {
+        const existing = await env.DB.prepare(
+          "SELECT id FROM north_sector WHERE date = ? LIMIT 1"
+        ).bind(today).first();
+        if (!existing) {
+          const stmt = env.DB.prepare(
+            "INSERT INTO north_sector (date, name, hold_market_cap, hold_pct, change_pct, rank) VALUES (?, ?, ?, ?, ?, ?)"
+          );
+          const batch = result.map(r =>
+            stmt.bind(today, r.name, r.holdMarketCap, r.holdPct, r.changePct, r.rank)
+          );
+          await env.DB.batch(batch);
+        }
+      } catch (e) { /* 静默 */ }
+    }
+
+    return jsonResponse({ success: true, data: result });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 核心 ETF 行情（腾讯财经接口）
 // ============================================================
 async function handleETFList() {
   const targetCodes = [
@@ -103,12 +265,11 @@ async function handleETFList() {
       }
     });
 
-    // 腾讯返回的是 GBK 编码
     const buffer = await resp.arrayBuffer();
     const text = new TextDecoder("gbk").decode(buffer);
 
-    // 腾讯行情格式 (已验证字段索引):
-    // [1]=名称  [2]=代码  [3]=最新价  [5]=今开  [6]=成交量(手)
+    // 腾讯行情字段索引:
+    // [1]=名称  [2]=代码  [3]=最新价  [5]=今开
     // [31]=涨跌额  [32]=涨跌幅%  [33]=最高  [34]=最低
     // [37]=成交额(万元)  [44]=总市值(亿元)
 
@@ -118,7 +279,6 @@ async function handleETFList() {
     for (const line of lines) {
       const match = line.match(/v_(\w+)="(.+)"/);
       if (!match) continue;
-
       const fields = match[2].split("~");
 
       result.push({
@@ -130,9 +290,9 @@ async function handleETFList() {
         high: parseFloat(fields[33]) || 0,
         low: parseFloat(fields[34]) || 0,
         open: parseFloat(fields[5]) || 0,
-        volume: parseFloat(fields[6]) || 0,       // 手
-        turnover: (parseFloat(fields[37]) || 0) / 1e4,  // 万→亿
-        marketCap: parseFloat(fields[44]) || 0           // 已是亿元
+        volume: parseFloat(fields[6]) || 0,
+        turnover: (parseFloat(fields[37]) || 0) / 1e4,
+        marketCap: parseFloat(fields[44]) || 0
       });
     }
 
