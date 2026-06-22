@@ -127,10 +127,14 @@
       <button class="tab-btn" id="tabNorth" onclick="switchSectorTab('north')">北向行业增持</button>
     </div>
     <div id="sectorQuotePanel">
-      <table>
-        <thead><tr><th>排名</th><th>板块</th><th>涨跌幅</th></tr></thead>
-        <tbody id="sectorQuoteBody"></tbody>
-      </table>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr>
+            <th>#</th><th>板块</th><th>今日</th><th>5日</th><th>20日</th><th>年初至今</th><th>主力净流入(亿)</th><th>领涨股</th>
+          </tr></thead>
+          <tbody id="sectorQuoteBody"></tbody>
+        </table>
+      </div>
     </div>
     <div id="northSectorPanel" style="display:none">
       <table>
@@ -160,7 +164,7 @@
 </div>
 
 <div class="footnote">
-  数据来源：同花顺（北向资金）/ 腾讯财经（ETF / 行业板块） | 北向资金每分钟更新 | 行业数据盘后日更
+  数据来源：同花顺（北向资金）/ 腾讯财经（ETF / 申万31行业板块） | 北向资金每分钟更新 | 行业数据盘后日更
 </div>
 
 <script>
@@ -276,22 +280,36 @@ async function loadSectorQuote() {
     sectorFullData = data;
 
     renderSectorTable(data, false);
-    document.getElementById("sectorViewAll").style.display = data.length > 10 ? "block" : "none";
+    document.getElementById("sectorViewAll").style.display = data.length > 15 ? "block" : "none";
   } catch (e) { console.error("行业板块加载失败:", e); }
 }
 
 function renderSectorTable(data, expanded) {
-  const rows = expanded ? data : data.slice(0, 10);
+  const rows = expanded ? data : data.slice(0, 15);
   const container = document.getElementById("sectorQuoteBody");
 
   container.innerHTML = rows.map((item, i) => {
-    const changeClass = item.changePct >= 0 ? "up" : "down";
+    const fmt = (v) => {
+      if (v == null || isNaN(v)) return "-";
+      const sign = v >= 0 ? "+" : "";
+      return `<span class="${v >= 0 ? 'up' : 'down'}">${sign}${v.toFixed(2)}%</span>`;
+    };
+    const inflowYi = item.mainInflow != null ? (item.mainInflow / 1e4).toFixed(2) : "-";
+    const inflowClass = item.mainInflow >= 0 ? "up" : "down";
+    const leadStock = item.leadStock
+      ? `${item.leadStock.name} <span class="${item.leadStock.changePct >= 0 ? 'up' : 'down'}" style="font-size:11px">${item.leadStock.changePct > 0 ? '+' : ''}${item.leadStock.changePct.toFixed(2)}%</span>`
+      : "-";
 
     return `
       <tr>
-        <td style="color:var(--text2);width:32px">${i + 1}</td>
-        <td>${item.name}</td>
-        <td class="${changeClass}">${item.changePct > 0 ? '+' : ''}${item.changePct.toFixed(2)}%</td>
+        <td style="color:var(--text2);width:24px;font-size:12px">${i + 1}</td>
+        <td style="white-space:nowrap;font-weight:500">${item.name}</td>
+        <td>${fmt(item.changePct)}</td>
+        <td>${fmt(item.changeD5)}</td>
+        <td>${fmt(item.changeD20)}</td>
+        <td>${fmt(item.changeYtd)}</td>
+        <td class="${inflowClass}">${inflowYi}</td>
+        <td style="font-size:12px">${leadStock}</td>
       </tr>
     `;
   }).join("");

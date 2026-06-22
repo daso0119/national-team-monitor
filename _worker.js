@@ -122,69 +122,52 @@ async function handleNorthFlowHistory(env, url) {
 }
 
 // ============================================================
-// 行业板块行情（腾讯 qt + 中证全指行业指数，10个一级行业）+ D1 存储
+// 行业板块行情（腾讯 rank API → 申万一级行业，31 个全板块）+ D1 存储
+// 数据源: proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank?board_type=hy
 // ============================================================
 async function handleSectorQuote(env) {
-  // 行业指数（沪市/深市，腾讯 qt 验证可用）
-  // 中证全指一级 + 细分行业 + 特色指数，共 17 个
-  const indexMap = {
-    "000986": "全指能源", "000987": "全指材料", "000988": "全指工业",
-    "000989": "全指可选", "000990": "全指消费", "000991": "全指医药",
-    "000992": "全指金融", "000993": "全指信息", "000994": "全指电信",
-    "000995": "全指公用",
-    "000811": "细分有色", "000812": "细分机械", "000813": "细分化工",
-    "000814": "细分医药", "000815": "细分食品",
-    "000820": "煤炭指数", "000827": "中证环保"
-  };
-
-  const codes = Object.keys(indexMap).map(c => "sh" + c);
-  const apiUrl = "http://qt.gtimg.cn/q=" + codes.join(",");
+  const apiUrl = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank" +
+    "?board_type=hy&sort_type=priceChange&direct=down&offset=0&count=50";
 
   try {
     const resp = await fetch(apiUrl, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Accept": "*/*",
+        "Accept": "application/json",
         "Referer": "https://gu.qq.com/"
       }
     });
 
-    const buffer = await resp.arrayBuffer();
-    const text = new TextDecoder("gbk").decode(buffer);
-
-    const lines = text.trim().split("\n");
-    const result = [];
-
-    for (const line of lines) {
-      const match = line.match(/v_(\w+)="(.+)"/);
-      if (!match) continue;
-
-      // 提取纯数字代码
-      const codeKey = match[1].replace(/^sh/, "");
-      const name = indexMap[codeKey];
-      if (!name) continue;
-
-      const fields = match[2].split("~");
-      // [3]=最新价 [32]=涨跌幅% [37]=成交额(万元) [44]=流通市值
-      const changePct = parseFloat(fields[32]) || 0;
-      const marketCap = parseFloat(fields[44]) || 0;
-
-      result.push({
-        code: codeKey,
-        name: name,
-        changePct: changePct,
-        change: parseFloat(fields[31]) || 0,
-        marketCap: marketCap,
-        mainInflow: 0  // 腾讯无此字段，保留兼容
-      });
+    if (!resp.ok) {
+      return jsonResponse({ success: false, error: `上游返回 ${resp.status}` }, 502);
     }
+
+    const json = await resp.json();
+    if (json.code !== 0 || !json.data || !json.data.rank_list) {
+      return jsonResponse({ success: false, error: json.msg || "数据不可用" });
+    }
+
+    const result = json.data.rank_list.map(r => ({
+      code: r.code || "",
+      name: r.name || "",
+      changePct: parseFloat(r.zdf) || 0,
+      changeD5: parseFloat(r.zdf_d5) || 0,
+      changeD20: parseFloat(r.zdf_d20) || 0,
+      changeYtd: parseFloat(r.zdf_y) || 0,
+      mainInflow: parseFloat(r.zljlr) || 0,      // 主力净流入(万)
+      mainInflowD5: parseFloat(r.zljlr_d5) || 0,
+      turnover: parseFloat(r.turnover) || 0,      // 成交额(万)
+      advDecline: r.zgb || "",                     // 涨跌比 "115/142"
+      leadStock: r.lzg ? {                         // 领涨股
+        code: r.lzg.code,
+        name: r.lzg.name,
+        changePct: parseFloat(r.lzg.zdf) || 0
+      } : null
+    }));
 
     if (result.length === 0) {
       return jsonResponse({ success: false, error: "行业板块数据暂不可用" });
     }
-
-    // 按涨跌幅降序
-    result.sort((a, b) => b.changePct - a.changePct);
 
     // D1: 每天存一次
     if (env.DB) {
@@ -198,14 +181,14 @@ async function handleSectorQuote(env) {
             "INSERT INTO sector_quote (date, code, name, change_pct, market_cap, main_inflow) VALUES (?, ?, ?, ?, ?, ?)"
           );
           const batch = result.map(r =>
-            stmt.bind(today, r.code, r.name, r.changePct, r.marketCap, r.mainInflow)
+            stmt.bind(today, r.code, r.name, r.changePct, 0, r.mainInflow)
           );
           await env.DB.batch(batch);
         }
       } catch (e) { /* 静默 */ }
     }
 
-    return jsonResponse({ success: true, data: result });
+    return jsonResponse({ success: true, data: result, count: result.length });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
