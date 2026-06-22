@@ -92,6 +92,11 @@
   .footnote { margin-top: 20px; text-align: center; font-size: 12px; color: var(--text2); }
   .footnote a { color: var(--blue); text-decoration: none; }
 
+  .card-time {
+    font-size: 11px; color: var(--text2); margin-top: 10px;
+    text-align: right; padding-right: 4px;
+  }
+
   @media (max-width: 768px) {
     .grid { grid-template-columns: 1fr; }
     .card.full { grid-column: 1; }
@@ -118,6 +123,7 @@
     <div class="chart-wrap">
       <canvas id="northChart"></canvas>
     </div>
+    <div class="card-time" id="northTime"></div>
   </div>
 
   <!-- 行业板块涨跌 + 北向行业增持 (双列) -->
@@ -136,6 +142,7 @@
           <tbody id="sectorQuoteBody"></tbody>
         </table>
       </div>
+      <div class="card-time" id="sectorQuoteTime"></div>
     </div>
     <div id="conceptPanel">
       <div style="overflow-x:auto">
@@ -146,12 +153,14 @@
           <tbody id="conceptQuoteBody"></tbody>
         </table>
       </div>
+      <div class="card-time" id="conceptTime"></div>
     </div>
     <div id="northSectorPanel" style="display:none">
       <table>
         <thead><tr><th>排名</th><th>板块</th><th>持股市值(亿)</th><th>持股占比</th><th>变动</th></tr></thead>
         <tbody id="northSectorBody"></tbody>
       </table>
+      <div class="card-time" id="northSectorTime"></div>
     </div>
     <div class="view-all-link" id="sectorViewAll" style="display:none" onclick="toggleSectorExpand()">查看全部 ▾</div>
   </div>
@@ -171,6 +180,7 @@
       <thead><tr><th>代码</th><th>名称</th><th>最新价</th><th>涨跌幅</th><th>信号</th></tr></thead>
       <tbody id="etfTable"></tbody>
     </table>
+    <div class="card-time" id="etfTime"></div>
   </div>
 </div>
 
@@ -254,6 +264,8 @@ async function loadNorthFlow() {
         <div class="value ${summary.total >= 0 ? 'up' : 'down'}">${(summary.total / 1e8).toFixed(2)} 亿</div>
       </div>
     `;
+    document.getElementById("northTime").textContent =
+      json.fetchedAt ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN", { hour12: false })}` : "";
 
     const ctx = document.getElementById("northChart").getContext("2d");
     if (northChart) northChart.destroy();
@@ -328,6 +340,8 @@ async function loadSectorQuote() {
     renderSectorTable(data, false);
     document.getElementById("sectorViewAll").style.display =
       (data.length > 15 && currentSectorTab === "quote") ? "block" : "none";
+    document.getElementById("sectorQuoteTime").textContent =
+      json.fetchedAt ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN", { hour12: false })}` : "";
   } catch (e) { console.error("行业板块加载失败:", e); }
 }
 
@@ -398,6 +412,8 @@ async function loadNorthSectorRank() {
         </tr>
       `;
     }).join("");
+    document.getElementById("northSectorTime").textContent =
+      json.fetchedAt ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN", { hour12: false })}` : "";
   } catch (e) { console.error("北向行业增持加载失败:", e); }
 }
 
@@ -430,6 +446,8 @@ async function loadETFList() {
         </tr>
       `;
     }).join("");
+    document.getElementById("etfTime").textContent =
+      json.fetchedAt ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN", { hour12: false })}` : "";
   } catch (e) { console.error("ETF列表加载失败:", e); }
 }
 
@@ -472,7 +490,10 @@ async function loadAISuggestion() {
     </div>`;
 
     // 数据时间
-    html += `<div style="margin-top:8px;font-size:11px;color:var(--text2)">基于 D1 多日历史数据 | 仅供参考，不构成投资建议</div>`;
+    const timeStr = json.fetchedAt
+      ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN", { hour12: false })}`
+      : "";
+    html += `<div style="margin-top:8px;font-size:11px;color:var(--text2)">${timeStr} | 基于 D1 多日历史数据 | 仅供参考，不构成投资建议</div>`;
 
     container.innerHTML = html;
   } catch (e) {
@@ -532,6 +553,8 @@ async function loadConceptQuote() {
         </tr>
       `;
     }).join("");
+    document.getElementById("conceptTime").textContent =
+      json.fetchedAt ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN", { hour12: false })}` : "";
   } catch (e) { console.error("概念赛道加载失败:", e); }
 }
 

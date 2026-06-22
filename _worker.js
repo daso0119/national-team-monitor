@@ -93,6 +93,7 @@ async function handleNorthFlowRealtime(env) {
 
     return jsonResponse({
       success: true,
+      fetchedAt: new Date().toISOString(),
       data: result,
       summary: { sh: last.sh, sz: last.sz, total: last.total }
     });
@@ -191,7 +192,7 @@ async function handleSectorQuote(env) {
       } catch (e) { /* 静默 */ }
     }
 
-    return jsonResponse({ success: true, data: result, count: result.length });
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, count: result.length });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
@@ -264,7 +265,7 @@ async function handleConceptQuote(env) {
     // 按今日涨跌幅降序
     result.sort((a, b) => b.changePct - a.changePct);
 
-    return jsonResponse({ success: true, data: result, count: result.length });
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, count: result.length });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
@@ -330,7 +331,7 @@ async function handleNorthSectorRank(env) {
       } catch (e) { /* 静默 */ }
     }
 
-    return jsonResponse({ success: true, data: result });
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result });
   } catch (e) {
     return jsonResponse({ success: false, error: "北向行业增持数据源维护中（东财接口变更）" }, 500);
   }
@@ -388,7 +389,7 @@ async function handleETFList() {
       });
     }
 
-    return jsonResponse({ success: true, data: result });
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
@@ -528,6 +529,7 @@ async function handleAISuggestion(env) {
 
     return jsonResponse({
       success: true,
+      fetchedAt: new Date().toISOString(),
       data: {
         summary,
         northFlow: {
