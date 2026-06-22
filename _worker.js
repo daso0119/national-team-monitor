@@ -116,43 +116,72 @@ async function handleNorthFlowHistory(env, url) {
 }
 
 // ============================================================
-// 行业板块行情（东财 push2，日级）+ D1 存储
+// 行业板块行情（腾讯 qt + 申万行业指数，31个一级行业）+ D1 存储
 // ============================================================
 async function handleSectorQuote(env) {
-  const eastmoneySector = "https://push2.eastmoney.com/api/qt/clist/get";
+  // 申万一级行业指数代码 -> 名称
+  const swNameMap = {
+    801010: "农林牧渔", 801020: "采掘",      801030: "化工",
+    801040: "钢铁",     801050: "有色金属",  801080: "电子",
+    801110: "家用电器",  801120: "食品饮料",  801130: "纺织服饰",
+    801140: "轻工制造",  801150: "医药生物",  801160: "公用事业",
+    801170: "交通运输",  801180: "房地产",    801200: "商贸零售",
+    801210: "社会服务",  801230: "综合",      801710: "建筑材料",
+    801720: "建筑装饰",  801730: "电力设备",  801740: "国防军工",
+    801750: "计算机",    801760: "传媒",      801770: "通信",
+    801780: "银行",      801790: "非银金融",  801880: "汽车",
+    801890: "机械设备",  801950: "煤炭",      801960: "石油石化",
+    801970: "环保",      801980: "美容护理"
+  };
+
+  const codes = Object.keys(swNameMap).map(c => "s_sz" + c);
+  const apiUrl = "http://qt.gtimg.cn/q=" + codes.join(",");
 
   try {
-    const params = new URLSearchParams({
-      pn: "1", pz: "50", po: "1", np: "1",
-      fltt: "2", invt: "2",
-      fid: "f3",
-      fs: "m:90+t2",
-      fields: "f2,f3,f4,f12,f14,f20,f62",
-      ut: "bd1d9ddb04089700cf9c27f6f7426281"
-    });
-
-    const resp = await fetch(`${eastmoneySector}?${params}`, {
+    const resp = await fetch(apiUrl, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Referer": "https://data.eastmoney.com/"
+        "Accept": "*/*",
+        "Referer": "https://gu.qq.com/"
       }
     });
 
-    const json = await resp.json();
-    const list = json?.data?.diff || [];
+    const buffer = await resp.arrayBuffer();
+    const text = new TextDecoder("gbk").decode(buffer);
 
-    if (list.length === 0) {
+    const lines = text.trim().split("\n");
+    const result = [];
+
+    for (const line of lines) {
+      const match = line.match(/v_(\w+)="(.+)"/);
+      if (!match) continue;
+
+      // 提取纯数字代码
+      const codeKey = match[1].replace(/^s_sz/, "");
+      const name = swNameMap[codeKey];
+      if (!name) continue;
+
+      const fields = match[2].split("~");
+      // [3]=最新价 [32]=涨跌幅% [37]=成交额(万元) [44]=流通市值
+      const changePct = parseFloat(fields[32]) || 0;
+      const marketCap = parseFloat(fields[44]) || 0;
+
+      result.push({
+        code: codeKey,
+        name: name,
+        changePct: changePct,
+        change: parseFloat(fields[31]) || 0,
+        marketCap: marketCap,
+        mainInflow: 0  // 腾讯无此字段，保留兼容
+      });
+    }
+
+    if (result.length === 0) {
       return jsonResponse({ success: false, error: "行业板块数据暂不可用" });
     }
 
-    const result = list.map(item => ({
-      code: item.f12,
-      name: item.f14,
-      changePct: parseFloat(item.f3) || 0,
-      change: parseFloat(item.f4) || 0,
-      marketCap: parseFloat(item.f20) || 0,
-      mainInflow: parseFloat(item.f62) || 0
-    }));
+    // 按涨跌幅降序
+    result.sort((a, b) => b.changePct - a.changePct);
 
     // D1: 每天存一次
     if (env.DB) {
@@ -185,6 +214,12 @@ async function handleSectorQuote(env) {
 async function handleNorthSectorRank(env) {
   const apiUrl = "https://datacenter-web.eastmoney.com/api/data/v1/get";
 
+  // 取最近7天有数据的交易日
+  const now = new Date();
+  const maxDate = now.toISOString().slice(0, 10);
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
+  const filterStr = `(HOLD_DATE>='${sevenDaysAgo}')`;
+
   try {
     const params = new URLSearchParams({
       sortColumns: "ADD_MARKET_CAP",
@@ -194,7 +229,8 @@ async function handleNorthSectorRank(env) {
       columns: "ALL",
       source: "WEB",
       client: "WEB",
-      reportName: "RPT_HY_MUTUAL_MARKET_STA"
+      reportName: "RPT_HY_MUTUAL_MARKET_STA",
+      filter: filterStr
     });
 
     const resp = await fetch(`${apiUrl}?${params}`, {
@@ -205,11 +241,20 @@ async function handleNorthSectorRank(env) {
     });
 
     const json = await resp.json();
-    const data = json?.result?.data || [];
+    let data = json?.result?.data || [];
 
     if (data.length === 0) {
       return jsonResponse({ success: false, error: "北向行业增持数据暂不可用" });
     }
+
+    // 按 HOLD_DATE 降序去重，每个行业取最新一条
+    const seen = new Set();
+    data = data.filter(item => {
+      const key = item.BOARD_NAME;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 
     const result = data.map((item, i) => ({
       name: item.BOARD_NAME,
