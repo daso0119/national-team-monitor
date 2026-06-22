@@ -19,6 +19,9 @@ export default {
     if (path === "/api/north-sector/rank") {
       return handleNorthSectorRank(env);
     }
+    if (path === "/api/ai/suggestion") {
+      return handleAISuggestion(env);
+    }
 
     return env.ASSETS.fetch(request);
   }
@@ -119,12 +122,16 @@ async function handleNorthFlowHistory(env, url) {
 // 行业板块行情（腾讯 qt + 中证全指行业指数，10个一级行业）+ D1 存储
 // ============================================================
 async function handleSectorQuote(env) {
-  // 中证全指一级行业指数代码 -> 名称（沪市，腾讯 qt 可直接访问）
+  // 行业指数（沪市/深市，腾讯 qt 验证可用）
+  // 中证全指一级 + 细分行业 + 特色指数，共 17 个
   const indexMap = {
     "000986": "全指能源", "000987": "全指材料", "000988": "全指工业",
     "000989": "全指可选", "000990": "全指消费", "000991": "全指医药",
     "000992": "全指金融", "000993": "全指信息", "000994": "全指电信",
-    "000995": "全指公用"
+    "000995": "全指公用",
+    "000811": "细分有色", "000812": "细分机械", "000813": "细分化工",
+    "000814": "细分医药", "000815": "细分食品",
+    "000820": "煤炭指数", "000827": "中证环保"
   };
 
   const codes = Object.keys(indexMap).map(c => "sh" + c);
@@ -320,6 +327,162 @@ async function handleETFList() {
     }
 
     return jsonResponse({ success: true, data: result });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// AI 操作推断（基于多日北向资金 + 行业板块 D1 数据）
+// ============================================================
+async function handleAISuggestion(env) {
+  if (!env.DB) {
+    return jsonResponse({ success: false, error: "D1 未绑定，无法生成建议" }, 500);
+  }
+
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+
+    // 1. 北向资金：今天 vs 昨天累计
+    const [todayFlow, yesterdayFlow, todaySectors, yesterdaySectors] = await Promise.all([
+      env.DB.prepare("SELECT SUM(total) as sum_total, COUNT(*) as cnt FROM north_flow WHERE timestamp LIKE ?").bind(`${today}%`).first(),
+      env.DB.prepare("SELECT SUM(total) as sum_total FROM north_flow WHERE timestamp LIKE ?").bind(`${yesterday}%`).first(),
+      env.DB.prepare("SELECT code, name, change_pct FROM sector_quote WHERE date = ? ORDER BY change_pct DESC").bind(today).all(),
+      env.DB.prepare("SELECT code, name, change_pct FROM sector_quote WHERE date = ? ORDER BY change_pct DESC").bind(yesterday).all()
+    ]);
+
+    const tToday = (todayFlow && todayFlow.sum_total) ? parseFloat(todayFlow.sum_total) : 0;
+    const tYesterday = (yesterdayFlow && yesterdayFlow.sum_total) ? parseFloat(yesterdayFlow.sum_total) : 0;
+    const tTodayB = tToday / 1e8;
+    const tYesterdayB = tYesterday / 1e8;
+
+    const todayData = (todaySectors && todaySectors.results) ? todaySectors.results : [];
+    const yesterdayData = (yesterdaySectors && yesterdaySectors.results) ? yesterdaySectors.results : [];
+    const yesterdayMap = {};
+    yesterdayData.forEach(s => { yesterdayMap[s.code] = s.change_pct; });
+
+    // 2. 行业分析
+    const top3 = todayData.slice(0, 3);
+    const bottom3 = todayData.slice(-3).reverse();
+    const strengthening = [];
+    const weakening = [];
+
+    for (const s of todayData) {
+      const prev = yesterdayMap[s.code];
+      if (prev !== undefined) {
+        if (s.change_pct > 0 && prev <= 0) strengthening.push(s);
+        if (s.change_pct < 0 && prev >= 1) weakening.push(s);
+      }
+    }
+
+    // 3. 规则引擎生成建议
+    const suggestions = [];
+    let positionAdvice = "";
+    let summary = "";
+
+    // 北向资金信号
+    const flowStrong = tTodayB > 30;
+    const flowMild = tTodayB > 0 && tTodayB <= 30;
+    const flowNegative = tTodayB < -30;
+    const flowMildNeg = tTodayB < 0 && tTodayB >= -30;
+
+    if (flowStrong) {
+      summary += `北向资金大幅净流入 ${tTodayB.toFixed(1)} 亿，外资积极做多；`;
+      if (tYesterdayB < 0) summary += "较昨日由负转正，情绪逆转信号。";
+      else summary += `较昨日${tYesterdayB > 0 ? '持续' : ''}流入。`;
+    } else if (flowMild) {
+      summary += `北向资金小幅净流入 ${tTodayB.toFixed(1)} 亿，外资温和偏多；`;
+    } else if (flowNegative) {
+      summary += `北向资金大幅净流出 ${Math.abs(tTodayB).toFixed(1)} 亿，外资离场信号；`;
+    } else if (flowMildNeg) {
+      summary += `北向资金小幅净流出 ${Math.abs(tTodayB).toFixed(1)} 亿，外资轻度谨慎；`;
+    } else {
+      summary += "今日北向资金几近持平，外资观望；";
+    }
+
+    // 行业总结
+    if (top3.length > 0) {
+      const topNames = top3.map(s => `${s.name} ${s.change_pct > 0 ? '+' : ''}${s.change_pct.toFixed(2)}%`).join("、");
+      summary += `行业方面，${topNames} 领涨；`;
+    }
+
+    // 加仓建议
+    for (const s of top3) {
+      if (s.change_pct > 1.5) {
+        const prev = yesterdayMap[s.code];
+        if (prev !== undefined && prev > 0) {
+          suggestions.push({
+            action: "加仓",
+            target: s.name,
+            reason: `连续2日领涨（昨${prev > 0 ? '+' : ''}${prev.toFixed(2)}%，今${s.change_pct > 0 ? '+' : ''}${s.change_pct.toFixed(2)}%），趋势确认`,
+            priority: "high"
+          });
+        } else if (prev === undefined || prev <= 0) {
+          suggestions.push({
+            action: "关注",
+            target: s.name,
+            reason: `今日领涨 ${s.change_pct > 0 ? '+' : ''}${s.change_pct.toFixed(2)}%，若明日延续可加仓`,
+            priority: "medium"
+          });
+        }
+      }
+    }
+
+    // 板块轮动信号
+    if (strengthening.length > 0) {
+      const names = strengthening.map(s => s.name).join("、");
+      suggestions.push({
+        action: "关注",
+        target: names,
+        reason: "昨日下跌今日转涨，可能出现板块轮动机会",
+        priority: "medium"
+      });
+    }
+
+    if (weakening.length > 0) {
+      const names = weakening.map(s => s.name).join("、");
+      suggestions.push({
+        action: "减仓",
+        target: names,
+        reason: "昨日强势今日转弱，短期动能衰减，建议减仓观望",
+        priority: "high"
+      });
+    }
+
+    // 仓位建议
+    const upCount = todayData.filter(s => s.change_pct > 0).length;
+    const upRatio = todayData.length > 0 ? upCount / todayData.length : 0;
+
+    if (upRatio >= 0.7 && tTodayB > 0) {
+      positionAdvice = "建议维持 7-8 成仓位。市场全面回暖，北向资金配合流入，可适度积极。配置方向：强势板块（" + top3.slice(0, 2).map(s => s.name).join("、") + "）为主，高股息红利打底。";
+    } else if (upRatio >= 0.5 && tTodayB > -10) {
+      positionAdvice = "建议维持 5-6 成仓位。市场结构性分化，哑铃配置：一端高景气进攻，一端高股息防御。";
+    } else if (upRatio < 0.3 || tTodayB < -20) {
+      positionAdvice = "建议降至 3-4 成仓位。多数板块走弱，北向资金流出，以防御为主。重点持有高股息（银行/公用事业），减仓弹性品种。";
+    } else {
+      positionAdvice = "建议维持 4-5 成仓位。市场方向不明，控制仓位等待信号。关注北向资金午后动向。";
+    }
+
+    return jsonResponse({
+      success: true,
+      data: {
+        summary,
+        northFlow: {
+          today: { total: tTodayB, trend: tTodayB > 0 ? "流入" : "流出" },
+          yesterday: { total: tYesterdayB },
+          note: tYesterday === today ? "昨日数据不可用，仅限今日分析" : null
+        },
+        sectors: {
+          topGainers: top3.map(s => ({ name: s.name, changePct: s.change_pct })),
+          topLosers: bottom3.map(s => ({ name: s.name, changePct: s.change_pct })),
+          strengthening: strengthening.slice(0, 3).map(s => ({ name: s.name, changePct: s.change_pct })),
+          weakening: weakening.slice(0, 3).map(s => ({ name: s.name, changePct: s.change_pct }))
+        },
+        suggestions,
+        positionAdvice
+      }
+    });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }

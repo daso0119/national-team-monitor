@@ -138,7 +138,15 @@
         <tbody id="northSectorBody"></tbody>
       </table>
     </div>
-    <div class="view-all-link" id="sectorViewAll" style="display:none" onclick="toggleSectorExpand()">查看全部 50 个行业 ▾</div>
+    <div class="view-all-link" id="sectorViewAll" style="display:none" onclick="toggleSectorExpand()">查看全部 ▾</div>
+  </div>
+
+  <!-- AI 操作推断 -->
+  <div class="card">
+    <h2>AI 操作推断</h2>
+    <div id="aiSuggestion">
+      <div style="color:var(--text2);padding:20px;text-align:center">分析中...</div>
+    </div>
   </div>
 
   <!-- 核心 ETF -->
@@ -152,7 +160,7 @@
 </div>
 
 <div class="footnote">
-  数据来源：同花顺（北向资金）/ 腾讯财经（ETF行情）/ 东方财富（行业板块） | 北向资金每分钟更新 | 行业数据盘后日更
+  数据来源：同花顺（北向资金）/ 腾讯财经（ETF / 行业板块） | 北向资金每分钟更新 | 行业数据盘后日更
 </div>
 
 <script>
@@ -228,7 +236,10 @@ async function loadNorthFlow() {
           tooltip: {
             backgroundColor: "#1a1d28", titleColor: "#e0e0e0", bodyColor: "#e0e0e0",
             borderColor: "#2a2d3a", borderWidth: 1,
-            callbacks: { label: ctx => `净流入: ${ctx.parsed.y.toFixed(2)} 亿元` }
+            callbacks: {
+              title: items => `时间：${data[items[0].dataIndex].time}`,
+              label: ctx => `净流入: ${ctx.parsed.y.toFixed(2)} 亿元`
+            }
           }
         },
         scales: {
@@ -357,6 +368,53 @@ async function loadETFList() {
 }
 
 // --- Tab 切换 ---
+// --- AI 操作推断 ---
+async function loadAISuggestion() {
+  try {
+    const resp = await fetch("/api/ai/suggestion");
+    const json = await resp.json();
+    const container = document.getElementById("aiSuggestion");
+
+    if (!json.success) {
+      container.innerHTML = `<div style="color:var(--text2);padding:20px;text-align:center">${json.error || "暂无数据"}</div>`;
+      return;
+    }
+
+    const d = json.data;
+    let html = "";
+
+    // 概要
+    html += `<div style="line-height:1.8;margin-bottom:16px;color:#ccc;font-size:13px">${d.summary}</div>`;
+
+    // 操作建议列表
+    if (d.suggestions && d.suggestions.length > 0) {
+      html += `<div style="margin-bottom:14px"><strong style="font-size:12px;color:#8888aa">操作建议</strong></div>`;
+      const actionColors = { "加仓": "#26a69a", "减仓": "#ef5350", "关注": "#ff9800" };
+      d.suggestions.forEach((s, i) => {
+        const c = actionColors[s.action] || "#888";
+        html += `<div style="display:flex;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid #1a1d28;font-size:13px">
+          <span style="color:${c};font-weight:600;min-width:36px">${s.action}</span>
+          <span style="color:#ddd;flex:1"><strong>${s.target}</strong><br><span style="color:var(--text2);font-size:12px">${s.reason}</span></span>
+        </div>`;
+      });
+    }
+
+    // 仓位建议
+    html += `<div style="margin-top:14px;padding:12px;background:rgba(255,152,0,0.06);border:1px solid rgba(255,152,0,0.15);border-radius:6px">
+      <div style="font-size:12px;color:#ff9800;margin-bottom:4px">仓位策略</div>
+      <div style="font-size:13px;color:#ddd;line-height:1.7">${d.positionAdvice}</div>
+    </div>`;
+
+    // 数据时间
+    html += `<div style="margin-top:8px;font-size:11px;color:var(--text2)">基于 D1 多日历史数据 | 仅供参考，不构成投资建议</div>`;
+
+    container.innerHTML = html;
+  } catch (e) {
+    document.getElementById("aiSuggestion").innerHTML = `<div style="color:var(--text2);padding:20px;text-align:center">分析失败</div>`;
+    console.error("AI建议加载失败:", e);
+  }
+}
+
 function switchSectorTab(tab) {
   currentSectorTab = tab;
   document.getElementById("tabQuote").classList.toggle("active", tab === "quote");
@@ -377,7 +435,7 @@ function updateStatus() {
 
 // --- 初始化 ---
 async function refresh() {
-  await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadNorthSectorRank()]);
+  await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadNorthSectorRank(), loadAISuggestion()]);
   updateStatus();
 }
 
