@@ -183,7 +183,7 @@ const REFRESH_INTERVAL = 60000;
 let northChart = null;
 let sectorExpanded = false;
 let sectorFullData = [];
-let currentSectorTab = "quote";
+let currentSectorTab = "concept";
 
 // 申万一级 → 主要子板块映射（用于悬停提示）
 const SUB_SECTORS = {
@@ -326,7 +326,8 @@ async function loadSectorQuote() {
     sectorFullData = data;
 
     renderSectorTable(data, false);
-    document.getElementById("sectorViewAll").style.display = data.length > 15 ? "block" : "none";
+    document.getElementById("sectorViewAll").style.display =
+      (data.length > 15 && currentSectorTab === "quote") ? "block" : "none";
   } catch (e) { console.error("行业板块加载失败:", e); }
 }
 
