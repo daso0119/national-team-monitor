@@ -15,12 +15,10 @@ export default {
 };
 
 // ============================================================
-// 北向资金实时（东方财富 push2，加强 UA 模拟）
+// 北向资金实时（同花顺 hexin.cn，零鉴权低封IP风险）
 // ============================================================
 async function handleNorthFlowRealtime() {
-  const apiUrl = "https://push2.eastmoney.com/api/qt/kamt.rtmin/get" +
-    "?fields1=f1,f3" +
-    "&fields2=f51,f52,f54,f56";
+  const apiUrl = "https://data.hexin.cn/market/hsgtApi/method/dayChart/";
 
   try {
     const resp = await fetch(apiUrl, {
@@ -28,43 +26,56 @@ async function handleNorthFlowRealtime() {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
         "Accept": "application/json, text/plain, */*",
         "Accept-Language": "zh-CN,zh;q=0.9",
-        "Referer": "https://data.eastmoney.com/hsgt/index.html",
-        "Origin": "https://data.eastmoney.com"
+        "Host": "data.hexin.cn",
+        "Referer": "https://data.hexin.cn/"
       }
     });
 
     const text = await resp.text();
 
-    // 检查是否返回了 HTML 错误页
-    if (text.startsWith("<") || text.includes("error code")) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
       return jsonResponse({
         success: false,
-        error: "东方财富接口暂不可用（非交易时段或IP受限），请交易时段重试",
+        error: "北向资金数据不可用（非交易时段）",
         raw: text.slice(0, 200)
       }, 502);
     }
 
-    const data = JSON.parse(text);
-    const lines = data?.data?.s2n || [];
+    const times = data.time || [];
+    const hgt = data.hgt || [];  // 沪股通，亿元
+    const sgt = data.sgt || [];  // 深股通，亿元
 
-    const result = lines.map(line => {
-      const parts = line.split(",");
-      return {
-        time: parts[0],
-        sh: parseFloat(parts[1]) || 0,
-        sz: parseFloat(parts[2]) || 0,
-        total: parseFloat(parts[3]) || 0
-      };
-    });
+    if (times.length === 0) {
+      return jsonResponse({
+        success: false,
+        error: "非交易时段暂无北向资金数据，请于交易日 9:30-15:00 查看"
+      });
+    }
 
+    const result = [];
+    for (let i = 0; i < times.length; i++) {
+      const h = (parseFloat(hgt[i]) || 0) * 1e8;  // 亿元→元，与前端除法匹配
+      const s = (parseFloat(sgt[i]) || 0) * 1e8;
+      result.push({
+        time: times[i],
+        sh: h,
+        sz: s,
+        total: h + s
+      });
+    }
+
+    const last = result[result.length - 1];
     return jsonResponse({
       success: true,
       data: result,
-      summary: result.length > 0 ? {
-        sh: result[result.length - 1].sh,
-        sz: result[result.length - 1].sz,
-        total: result[result.length - 1].total
-      } : null
+      summary: {
+        sh: last.sh,
+        sz: last.sz,
+        total: last.total
+      }
     });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
