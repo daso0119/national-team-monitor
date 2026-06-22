@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>国家队资金监控</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #1a1d28;
+    --border: #2a2d3a;
+    --text: #e0e0e0;
+    --text2: #8888aa;
+    --green: #26a69a;
+    --red: #ef5350;
+    --blue: #42a5f5;
+    --gold: #ffd54f;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+  }
+  .header h1 { font-size: 22px; font-weight: 600; letter-spacing: 0.5px; }
+  .status-bar {
+    display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text2);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .dot.live { background: var(--green); animation: pulse 2s infinite; }
+  .dot.stale { background: var(--gold); }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 18px;
+  }
+  .card.full { grid-column: 1 / -1; }
+  .card h2 { font-size: 15px; font-weight: 600; margin-bottom: 14px; color: var(--text); }
+
+  .summary-row {
+    display: flex; gap: 24px; margin-bottom: 14px;
+  }
+  .summary-item { flex: 1; }
+  .summary-item .label { font-size: 12px; color: var(--text2); margin-bottom: 4px; }
+  .summary-item .value { font-size: 22px; font-weight: 700; }
+  .summary-item .value.up { color: var(--red); }
+  .summary-item .value.down { color: var(--green); }
+
+  .chart-wrap { position: relative; width: 100%; height: 300px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); color: var(--text2); font-weight: 500; font-size: 12px; }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  tr:hover td { background: rgba(255,255,255,0.02); }
+  .up { color: var(--red); }
+  .down { color: var(--green); }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;
+  }
+  .badge-large { background: rgba(239,83,80,0.15); color: var(--red); }
+  .badge-buy { background: rgba(38,166,154,0.15); color: var(--green); }
+
+  .footnote { margin-top: 20px; text-align: center; font-size: 12px; color: var(--text2); }
+  .footnote a { color: var(--blue); text-decoration: none; }
+
+  @media (max-width: 768px) {
+    .grid { grid-template-columns: 1fr; }
+    .card.full { grid-column: 1; }
+    .summary-row { flex-wrap: wrap; gap: 12px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>国家队资金监控</h1>
+  <div class="status-bar">
+    <span id="statusText">加载中...</span>
+    <div class="dot stale" id="statusDot"></div>
+    <span id="updateTime"></span>
+  </div>
+</div>
+
+<div class="grid">
+  <!-- 北向资金实时 -->
+  <div class="card full">
+    <h2>北向资金 · 日内实时流向（亿元）</h2>
+    <div class="summary-row" id="northSummary"></div>
+    <div class="chart-wrap">
+      <canvas id="northChart"></canvas>
+    </div>
+  </div>
+
+  <!-- 核心 ETF -->
+  <div class="card full">
+    <h2>国家队核心 ETF 监控</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>代码</th><th>名称</th><th>最新价</th><th>涨跌幅</th>
+          <th>成交额(亿)</th><th>总市值(亿)</th><th>信号</th>
+        </tr>
+      </thead>
+      <tbody id="etfTable"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="footnote">
+  数据来源：东方财富 | 北向资金每分钟更新 | ETF 行情实时刷新
+  <br>提示：ETF份额变动仅在交易日盘后更新，加入 D1 后可追踪历史趋势
+</div>
+
+<script>
+const REFRESH_INTERVAL = 60000; // 60秒
+
+let northChart = null;
+
+// --- 北向资金 ---
+async function loadNorthFlow() {
+  try {
+    const resp = await fetch("/api/north-flow/realtime");
+    const json = await resp.json();
+    if (!json.success || !json.data) return;
+
+    const data = json.data;
+    const labels = data.map(d => d.time.slice(11, 16)); // HH:mm
+    const totals = data.map(d => d.total / 1e8);       // 转亿元
+
+    // 摘要
+    const summary = json.summary;
+    document.getElementById("northSummary").innerHTML = `
+      <div class="summary-item">
+        <div class="label">沪股通</div>
+        <div class="value ${summary.sh >= 0 ? 'up' : 'down'}">${(summary.sh / 1e8).toFixed(2)} 亿</div>
+      </div>
+      <div class="summary-item">
+        <div class="label">深股通</div>
+        <div class="value ${summary.sz >= 0 ? 'up' : 'down'}">${(summary.sz / 1e8).toFixed(2)} 亿</div>
+      </div>
+      <div class="summary-item">
+        <div class="label">合计净流入</div>
+        <div class="value ${summary.total >= 0 ? 'up' : 'down'}">${(summary.total / 1e8).toFixed(2)} 亿</div>
+      </div>
+    `;
+
+    // 图表
+    const ctx = document.getElementById("northChart").getContext("2d");
+    if (northChart) northChart.destroy();
+
+    const gradient = ctx.createLinearGradient(0, 0, 0, 300);
+    gradient.addColorStop(0, "rgba(239,83,80,0.3)");
+    gradient.addColorStop(1, "rgba(239,83,80,0)");
+
+    northChart = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [{
+          label: "北向净流入（亿元）",
+          data: totals,
+          borderColor: "#ef5350",
+          backgroundColor: gradient,
+          fill: true,
+          tension: 0.3,
+          pointRadius: 0,
+          borderWidth: 2
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { intersect: false, mode: "index" },
+        plugins: {
+          legend: { display: true, labels: { color: "#8888aa", font: { size: 11 } } },
+          tooltip: {
+            backgroundColor: "#1a1d28",
+            titleColor: "#e0e0e0",
+            bodyColor: "#e0e0e0",
+            borderColor: "#2a2d3a",
+            borderWidth: 1,
+            callbacks: {
+              label: ctx => `净流入: ${ctx.parsed.y.toFixed(2)} 亿元`
+            }
+          }
+        },
+        scales: {
+          x: {
+            ticks: { color: "#555", font: { size: 10 }, maxTicksLimit: 12 },
+            grid: { color: "rgba(255,255,255,0.04)" }
+          },
+          y: {
+            ticks: { color: "#555", font: { size: 10 }, callback: v => v.toFixed(0) },
+            grid: { color: "rgba(255,255,255,0.04)" }
+          }
+        }
+      }
+    });
+
+  } catch (e) {
+    console.error("北向资金加载失败:", e);
+  }
+}
+
+// --- 核心 ETF ---
+async function loadETFList() {
+  try {
+    const resp = await fetch("/api/etf/list");
+    const json = await resp.json();
+    if (!json.success) return;
+
+    const rows = json.data.map(item => {
+      const changeClass = item.changePct >= 0 ? "up" : "down";
+      const signalHtml = item.changePct > 1
+        ? '<span class="badge badge-large">放量</span>'
+        : item.changePct < -1
+          ? '<span class="badge badge-buy">关注</span>'
+          : '<span style="color:#888">—</span>';
+
+      return `
+        <tr>
+          <td style="font-family:monospace;color:var(--blue)">${item.code}</td>
+          <td>${item.name}</td>
+          <td>${item.price.toFixed(3)}</td>
+          <td class="${changeClass}">${item.changePct > 0 ? '+' : ''}${item.changePct.toFixed(2)}%</td>
+          <td>${(item.turnover / 1e8).toFixed(2)}</td>
+          <td>${(item.marketCap / 1e8).toFixed(0)}</td>
+          <td>${signalHtml}</td>
+        </tr>
+      `;
+    });
+
+    document.getElementById("etfTable").innerHTML = rows.join("");
+  } catch (e) {
+    console.error("ETF列表加载失败:", e);
+  }
+}
+
+// --- 状态更新 ---
+function updateStatus() {
+  const now = new Date();
+  document.getElementById("updateTime").textContent =
+    now.toLocaleTimeString("zh-CN", { hour12: false });
+  document.getElementById("statusText").textContent = "在线";
+  document.getElementById("statusDot").className = "dot live";
+}
+
+// --- 初始化 ---
+async function refresh() {
+  await Promise.all([loadNorthFlow(), loadETFList()]);
+  updateStatus();
+}
+
+refresh();
+setInterval(refresh, REFRESH_INTERVAL);
+</script>
+</body>
+</html>

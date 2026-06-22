@@ -1,0 +1,9 @@
+name = "national-team-monitor"
+main = "_worker.js"
+compatibility_date = "2025-06-01"
+
+[site]
+bucket = "./"
+
+[env.production]
+vars = { ENVIRONMENT = "production" }
