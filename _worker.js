@@ -247,8 +247,6 @@ async function handleConceptQuote(env) {
     "篮球", "足球", "体育", "彩票", "博彩", "养鸡", "养猪", "养鸭"
   ];
 
-  const TOP_N = 15;
-
   const apiUrl = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank" +
     "?board_type=gn&sort_type=priceChange&direct=down&offset=0&count=200";
 
@@ -302,16 +300,14 @@ async function handleConceptQuote(env) {
       return jsonResponse({ success: false, error: "概念板块数据尚未更新" });
     }
 
-    // 按今日涨跌幅降序，取前 N 个
+    // 按今日涨跌幅降序
     result.sort((a, b) => b.changePct - a.changePct);
 
-    // 若匹配结果不足 TOP_N，取全量非噪音前 TOP_N 做兜底
-    let finalResult = result.slice(0, TOP_N);
-    if (finalResult.length < TOP_N) {
-      const fallback = [];
+    // 若匹配结果不足 10 条，取全量非噪音板块兜底
+    if (result.length < 10) {
       for (const r of allList) {
         if (EXCLUDE_PATTERNS.some(p => r.name.includes(p))) continue;
-        fallback.push({
+        result.push({
           code: r.code || "",
           name: r.name,
           changePct: parseFloat(r.zdf) || 0,
@@ -329,33 +325,23 @@ async function handleConceptQuote(env) {
           } : null
         });
       }
-      fallback.sort((a, b) => b.changePct - a.changePct);
-      finalResult = fallback.slice(0, TOP_N);
+      result.sort((a, b) => b.changePct - a.changePct);
     }
 
-    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: finalResult, count: finalResult.length });
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, count: result.length });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
 }
 
 // ============================================================
-// 北向行业增持排行（东财 datacenter，日级）+ D1 存储
+// 北向行业资金流向（push2 板块 API 替代，原东财 datacenter 已失效）
 // ============================================================
 async function handleNorthSectorRank(env) {
-  // 东财 datacenter 北向行业增持排行（可能因接口变更暂时不可用）
-  const baseUrl = "https://datacenter-web.eastmoney.com/api/data/v1/get";
-  // 手动拼接 URL 避免 URLSearchParams 对 filter 内 = 号的编码问题
-  const url = baseUrl +
-    "?reportName=RPT_MUTUAL_BOARD_HOLDRANK_WEB" +
-    "&columns=ALL" +
-    "&sortColumns=ADD_MARKET_CAP" +
-    "&sortTypes=-1" +
-    "&pageSize=50" +
-    "&pageNumber=1" +
-    "&source=WEB" +
-    "&client=WEB" +
-    "&filter=(BOARD_TYPE%3D%22042%22)";
+  const url = "https://push2.eastmoney.com/api/qt/clist/get" +
+    "?fid=f62&po=1&pz=40&pn=1&np=1&fltt=2&invt=2" +
+    "&fs=m:90+t:2" +
+    "&fields=f12,f14,f2,f3,f62,f66,f184";
 
   try {
     const resp = await fetch(url, {
@@ -366,42 +352,24 @@ async function handleNorthSectorRank(env) {
     });
 
     const json = await resp.json();
-    let data = json?.result?.data || [];
+    const rawList = json?.data?.diff || [];
 
-    if (data.length === 0) {
-      return jsonResponse({ success: false, error: "北向行业增持数据源维护中（东财接口变更）" });
+    if (rawList.length === 0) {
+      return jsonResponse({ success: false, error: "板块资金数据尚未更新" });
     }
 
-    const result = data.map((item, i) => ({
-      name: item.BOARD_NAME || item.INDUSTRY_NAME || "",
-      holdMarketCap: parseFloat(item.HOLD_MARKET_CAP) || 0,
-      holdPct: parseFloat(item.HOLD_MARKET_RATE) || 0,
-      changePct: parseFloat(item.CHANGE_RATE) || 0,
+    const result = rawList.map((item, i) => ({
+      name: item.f14 || "",
+      boardCode: item.f12 || "",
+      changePct: parseFloat(item.f3) || 0,
+      indexValue: parseFloat(item.f2) || 0,
+      mainInflow: (parseFloat(item.f62) || 0) / 1e8,
       rank: i + 1
     }));
 
-    // D1: 每天存一次
-    if (env.DB) {
-      const today = new Date().toISOString().slice(0, 10);
-      try {
-        const existing = await env.DB.prepare(
-          "SELECT id FROM north_sector WHERE date = ? LIMIT 1"
-        ).bind(today).first();
-        if (!existing) {
-          const stmt = env.DB.prepare(
-            "INSERT INTO north_sector (date, name, hold_market_cap, hold_pct, change_pct, rank) VALUES (?, ?, ?, ?, ?, ?)"
-          );
-          const batch = result.map(r =>
-            stmt.bind(today, r.name, r.holdMarketCap, r.holdPct, r.changePct, r.rank)
-          );
-          await env.DB.batch(batch);
-        }
-      } catch (e) { /* 静默 */ }
-    }
-
     return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result });
   } catch (e) {
-    return jsonResponse({ success: false, error: "北向行业增持数据源维护中（东财接口变更）" }, 500);
+    return jsonResponse({ success: false, error: e.message }, 500);
   }
 }
 
