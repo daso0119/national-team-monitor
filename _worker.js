@@ -68,13 +68,13 @@ async function handleNorthFlowRealtime(env) {
     }
 
     const result = [];
-    // 以北京时间为准，过滤未来时间点
+    // 以北京时间为准，过滤未来时间点（API 返回 "HH:MM" 格式，含全天 09:10-15:00）
     const cnNow = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Shanghai" }));
     const pad = n => String(n).padStart(2, "0");
-    const cnNowStr = `${cnNow.getFullYear()}-${pad(cnNow.getMonth()+1)}-${pad(cnNow.getDate())} ${pad(cnNow.getHours())}:${pad(cnNow.getMinutes())}`;
+    const cnTimeStr = `${pad(cnNow.getHours())}:${pad(cnNow.getMinutes())}`;
 
     for (let i = 0; i < times.length; i++) {
-      if (times[i] > cnNowStr) continue;
+      if (times[i] > cnTimeStr) continue;
       const h = (parseFloat(hgt[i]) || 0) * 1e8;
       const s = (parseFloat(sgt[i]) || 0) * 1e8;
       result.push({ time: times[i], sh: h, sz: s, total: h + s });
