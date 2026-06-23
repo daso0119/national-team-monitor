@@ -168,7 +168,7 @@
 </div>
 
 <div class="footnote">
-  数据来源：同花顺（北向资金）/ 腾讯财经（ETF / 申万31行业板块 / 概念赛道）/ 东方财富（行业资金流向） | 北向资金每分钟更新 | 行业数据盘后日更
+  数据来源：同花顺（北向资金）/ 腾讯财经（ETF / 申万31行业板块 / 概念赛道 / 行业资金流向） | 北向资金每分钟更新 | 行业数据盘后日更
 </div>
 
 <script>
@@ -301,17 +301,19 @@ async function loadConceptSplit() {
   } catch (e) { console.error(e); }
 }
 
-// --- 行业资金流向 ---
+// --- 行业资金流向（复用 sector/quote 的 mainInflow，按流入排序） ---
 async function loadNorthSectorRank() {
   try {
-    const resp = await fetch("/api/north-sector/rank");
+    const resp = await fetch("/api/sector/quote");
     const json = await resp.json();
     const container = document.getElementById("northSectorBody");
     if (!json.success) { container.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--text2);padding:20px">${json.error||"数据加载失败"}</td></tr>`; return; }
-    container.innerHTML = json.data.slice(0, 15).map(item => {
+    const sorted = [...json.data].sort((a, b) => b.mainInflow - a.mainInflow);
+    container.innerHTML = sorted.slice(0, 31).map((item, i) => {
       const cc = item.changePct>=0?"up":"down", sg = item.changePct>=0?"+":"";
-      const ic = item.mainInflow>=0?"up":"down", si = item.mainInflow>=0?"+":"";
-      return `<tr><td style="color:var(--text2);font-size:10px">${item.rank}</td><td style="font-weight:500">${item.name}</td><td class="${cc}">${sg}${item.changePct.toFixed(2)}%</td><td class="${ic}">${si}${item.mainInflow.toFixed(2)}</td></tr>`;
+      const yi = item.mainInflow!=null ? (item.mainInflow / 1e4).toFixed(2) : "-";
+      const ic = item.mainInflow>=0?"up":"down";
+      return `<tr><td style="color:var(--text2);font-size:10px">${i+1}</td><td style="font-weight:500">${item.name}</td><td class="${cc}">${sg}${item.changePct.toFixed(2)}%</td><td class="${ic}">${yi}</td></tr>`;
     }).join("");
     document.getElementById("northSectorTime").textContent = json.fetchedAt ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN",{hour12:false})}` : "";
   } catch (e) { console.error(e); }
