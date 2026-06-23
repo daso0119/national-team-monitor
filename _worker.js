@@ -205,18 +205,49 @@ async function handleSectorQuote(env) {
 }
 
 // ============================================================
-// 核心概念赛道（腾讯 rank API → 精选 15 个关键细分板块）
-// 对标 ETF / 主动基金持仓方向
+// 核心概念赛道（腾讯 rank API → 动态过滤，无需人工维护）
+// 规则：全量拉取 → 排除噪音（疾病/体育/昨日涨停等）→ 匹配投资关键词 → 按涨跌幅 Top 15
+// 关键词为类别级（科技/新能源/医药...），新增赛道自动覆盖
 // ============================================================
 async function handleConceptQuote(env) {
-  // 精选核心赛道（使用腾讯 rank API 实际存在的概念板块名称）
-  // 行业类板块（白酒/银行/医药等）已在「行业板块」Tab 展示，此处聚焦题材赛道
-  const TARGET_CONCEPTS = [
-    "半导体产业", "芯片概念", "人工智能", "锂电池概念",
-    "太阳能概念", "风电概念", "固态电池", "航母概念",
-    "券商", "保险概念", "云计算", "5G概念",
-    "AIGC", "中特估", "国企改革"
+  // 投资赛道关键词（类别级，非板块名级）：覆盖科技/新能源/医药/金融/军工/资源/消费/基建/改革
+  const INVEST_KEYWORDS = [
+    // 科技
+    "半导体", "芯片", "人工智能", "AI", "机器人", "量子", "通信", "5G", "6G",
+    "算力", "光刻", "云计算", "大数据", "软件", "信创", "数字", "互联网",
+    "消费电子", "电子", "传感器", "物联网", "VR", "AR", "元宇宙", "区块链",
+    "自动驾驶", "智能驾驶", "车联网", "低空", "飞行汽车", "固态电池",
+    "AIGC", "ChatGPT", "大模型", "DeepSeek", "脑机", "人形机器人",
+    // 新能源
+    "新能源", "锂电", "光伏", "太阳能", "风电", "储能", "充电桩", "氢能",
+    "核能", "核电", "碳中和", "碳交易", "绿色", "节能", "电池",
+    // 汽车
+    "汽车", "整车", "零部件",
+    // 医药
+    "医药", "医疗", "生物", "创新药", "中药", "基因", "细胞", "医美", "健康",
+    // 金融
+    "银行", "券商", "证券", "保险", "金融", "数字货币",
+    // 军工/航天
+    "军工", "航天", "航空", "船舶", "卫星", "航母", "国防", "军民融合",
+    // 资源/材料
+    "煤炭", "石油", "天然气", "钢铁", "有色", "稀土", "黄金", "化工", "电力",
+    "新材料",
+    // 消费
+    "食品", "饮料", "白酒", "啤酒", "家电", "家居", "零售", "免税", "旅游",
+    "酒店", "餐饮", "纺织", "服装", "预制菜",
+    // 基建/地产
+    "基建", "建筑", "建材", "水泥", "地产", "房地产", "水利", "港口", "航运",
+    "高速", "铁路", "机场", "物流", "一带一路",
+    // 政策/改革
+    "国企改革", "央企", "中特估", "自贸区", "大湾区", "雄安", "东数西算"
   ];
+  // 噪音排除：短期事件/技术指标/体育/博彩 等非投资赛道
+  const EXCLUDE_PATTERNS = [
+    "昨日", "病毒", "猴痘", "新冠", "流感", "口罩", "检测盒",
+    "篮球", "足球", "体育", "彩票", "博彩", "养鸡", "养猪", "养鸭"
+  ];
+
+  const TOP_N = 15;
 
   const apiUrl = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank" +
     "?board_type=gn&sort_type=priceChange&direct=down&offset=0&count=200";
@@ -239,11 +270,14 @@ async function handleConceptQuote(env) {
       return jsonResponse({ success: false, error: json.msg || "数据不可用" });
     }
 
-    // 过滤出核心赛道（keyword 模糊匹配，兼容"芯片概念""新能源汽车"等变体）
     const allList = json.data.rank_list;
     const result = [];
+
     for (const r of allList) {
-      if (TARGET_CONCEPTS.some(kw => r.name.includes(kw))) {
+      // 排除噪音板块
+      if (EXCLUDE_PATTERNS.some(p => r.name.includes(p))) continue;
+      // 匹配投资关键词
+      if (INVEST_KEYWORDS.some(kw => r.name.includes(kw))) {
         result.push({
           code: r.code || "",
           name: r.name,
@@ -268,10 +302,38 @@ async function handleConceptQuote(env) {
       return jsonResponse({ success: false, error: "概念板块数据尚未更新" });
     }
 
-    // 按今日涨跌幅降序
+    // 按今日涨跌幅降序，取前 N 个
     result.sort((a, b) => b.changePct - a.changePct);
 
-    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, count: result.length });
+    // 若匹配结果不足 TOP_N，取全量非噪音前 TOP_N 做兜底
+    let finalResult = result.slice(0, TOP_N);
+    if (finalResult.length < TOP_N) {
+      const fallback = [];
+      for (const r of allList) {
+        if (EXCLUDE_PATTERNS.some(p => r.name.includes(p))) continue;
+        fallback.push({
+          code: r.code || "",
+          name: r.name,
+          changePct: parseFloat(r.zdf) || 0,
+          changeD5: parseFloat(r.zdf_d5) || 0,
+          changeD20: parseFloat(r.zdf_d20) || 0,
+          changeYtd: parseFloat(r.zdf_y) || 0,
+          mainInflow: parseFloat(r.zljlr) || 0,
+          mainInflowD5: parseFloat(r.zljlr_d5) || 0,
+          turnover: parseFloat(r.turnover) || 0,
+          advDecline: r.zgb || "",
+          leadStock: r.lzg ? {
+            code: r.lzg.code,
+            name: r.lzg.name,
+            changePct: parseFloat(r.lzg.zdf) || 0
+          } : null
+        });
+      }
+      fallback.sort((a, b) => b.changePct - a.changePct);
+      finalResult = fallback.slice(0, TOP_N);
+    }
+
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: finalResult, count: finalResult.length });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
