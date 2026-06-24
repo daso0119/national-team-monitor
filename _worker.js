@@ -447,7 +447,7 @@ async function handleETFList(env) {
           `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES ('_TEST_', ?, 999, 1.0, 0)`
         ).bind(today).run();
         const stmt = env.DB.prepare(
-          `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?, ?, ?, ?, ?)`
+          `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?1, ?2, ?3, ?4, ?5)`
         );
         const batch = result.map(etf => stmt.bind(etf.code, today, etf.turnover, etf.price, etf.changePct));
         await env.DB.batch(batch);
