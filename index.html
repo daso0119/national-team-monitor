@@ -290,7 +290,7 @@ async function loadNorthFlow() {
       type: "line", data: { labels, datasets: [{ label: "北向净流入（亿元）", data: totals, borderColor: "#ef5350", backgroundColor: gradient, fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2 }] },
       options: {
         responsive: true, maintainAspectRatio: false, interaction: { intersect: false, mode: "index" },
-        plugins: { legend: { display: true, labels: { color: "#8888aa", font: { size: 10 } } }, tooltip: { backgroundColor: "#1a1d28", titleColor: "#e0e0e0", bodyColor: "#e0e0e0", borderColor: "#2a2d3a", borderWidth: 1, callbacks: { title: items => items[0].label, label: ctx => ctx.raw.toFixed(2) + " 亿" } } },
+        plugins: { legend: { display: true, labels: { color: "#8888aa", font: { size: 10 } } }, tooltip: { backgroundColor: "#1a1d28", titleColor: "#e0e0e0", bodyColor: "#e0e0e0", borderColor: "#2a2d3a", borderWidth: 1, callbacks: { title: items => items[0].label, label: ctx => `${ctx.dataset.label}: ${ctx.raw.toFixed(2)} 亿` } } },
         scales: { x: { ticks: { color: "#555", font: { size: 9 }, maxTicksLimit: 12 }, grid: { color: "rgba(255,255,255,0.04)" } }, y: { ticks: { color: "#555", font: { size: 9 }, callback: v => v.toFixed(0) }, grid: { color: "rgba(255,255,255,0.04)" } } }
       }
     });

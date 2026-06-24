@@ -769,8 +769,8 @@ async function handleStockQuote(url) {
         low: parseFloat(fields[34]) || 0,
         change: parseFloat(fields[31]) || 0,
         pct: parseFloat(fields[32]) || 0,
-        marketCap: parseFloat(fields[45]) || 0,
-        turnover: parseFloat(fields[38]) || 0,
+        marketCap: parseFloat(fields[44]) || 0,
+        turnover: parseFloat(fields[37]) || 0,
         time: fields[30]
       });
     }
