@@ -11,7 +11,10 @@ export default {
       return handleNorthFlowHistory(env, url);
     }
     if (path === "/api/etf/list") {
-      return handleETFList();
+      return handleETFList(env);
+    }
+    if (path === "/api/etf/history") {
+      return handleETFHistory(env, url);
     }
     if (path === "/api/sector/quote") {
       return handleSectorQuote(env);
@@ -382,7 +385,7 @@ async function handleNorthSectorRank(env) {
 // ============================================================
 // 核心 ETF 行情（腾讯财经接口）
 // ============================================================
-async function handleETFList() {
+async function handleETFList(env) {
   const targetCodes = [
     "sh510300", "sh510050", "sh588000", "sh512100",
     "sz159919", "sh510500", "sz159845", "sh512480",
@@ -431,7 +434,46 @@ async function handleETFList() {
       });
     }
 
+    // D1: 每日持久化 ETF 快照，供历史查询
+    if (env && env.DB) {
+      const today = new Date().toISOString().slice(0, 10);
+      try {
+        for (const etf of result) {
+          await env.DB.prepare(
+            `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?, ?, ?, ?, ?)`
+          ).bind(etf.code, today, etf.turnover, etf.price, etf.changePct).run();
+        }
+      } catch (e) { /* D1 写入失败静默 */ }
+    }
+
     return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// ETF 历史数据（从 D1 读取指定天数）
+// ============================================================
+async function handleETFHistory(env, url) {
+  if (!env.DB) {
+    return jsonResponse({ success: false, error: "D1 未绑定" }, 500);
+  }
+
+  const days = parseInt(url.searchParams.get("days") || "5", 10);
+  const codesParam = url.searchParams.get("codes") || "sh510300,sh510050,sz159919,sh510500";
+  const codes = codesParam.split(",").map(c => c.trim()).filter(Boolean);
+
+  try {
+    const result = [];
+    for (const code of codes) {
+      const rows = await env.DB.prepare(
+        `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? AND date >= date('now', ? || ' days', 'localtime') ORDER BY date ASC`
+      ).bind(code, `-${days}`).all();
+      result.push({ code, history: rows.results || [] });
+    }
+
+    return jsonResponse({ success: true, data: result });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
