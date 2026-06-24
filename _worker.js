@@ -442,11 +442,11 @@ async function handleETFList(env) {
         await env.DB.prepare(
           `CREATE TABLE IF NOT EXISTS etf_daily (code TEXT NOT NULL, date TEXT NOT NULL, volume REAL, price REAL, change_pct REAL, PRIMARY KEY (code, date))`
         ).run();
-        for (const etf of result) {
-          await env.DB.prepare(
-            `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?, ?, ?, ?, ?)`
-          ).bind(etf.code, today, etf.turnover, etf.price, etf.changePct).run();
-        }
+        const stmt = env.DB.prepare(
+          `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?, ?, ?, ?, ?)`
+        );
+        const batch = result.map(etf => stmt.bind(etf.code, today, etf.turnover, etf.price, etf.changePct));
+        await env.DB.batch(batch);
       } catch (e) { d1Error = "ETF_D1_WRITE: " + e.message; }
     } else {
       d1Error = "ETF_D1_SKIP: env=" + (env ? "has_env" : "null") + " env.DB=" + (env && env.DB ? "ok" : "missing");
