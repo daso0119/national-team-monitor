@@ -25,6 +25,12 @@ export default {
     if (path === "/api/ai/suggestion") {
       return handleAISuggestion(env);
     }
+    if (path === "/api/stock/search") {
+      return handleStockSearch(url);
+    }
+    if (path === "/api/stock/quote") {
+      return handleStockQuote(url);
+    }
     if (path === "/api/data/snapshot") {
       return handleDataSnapshot(env, url);
     }
@@ -671,6 +677,88 @@ async function handleDataSnapshot(env, url) {
         }
       }
     });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 股票搜索（代理 smartbox.gtimg.cn，绕过浏览器跨域限制）
+// ============================================================
+async function handleStockSearch(url) {
+  const q = url.searchParams.get("q");
+  if (!q || q.trim().length === 0) {
+    return jsonResponse({ success: false, error: "缺少搜索关键词" }, 400);
+  }
+  try {
+    const resp = await fetch(`https://smartbox.gtimg.cn/s3/?q=${encodeURIComponent(q)}&t=all`, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }
+    });
+    const text = await resp.text();
+    // 解析 smartbox 返回格式: v_hint="1~代码~名称~市场~类型~..."
+    const results = [];
+    const parts = text.split('"');
+    parts.forEach(line => {
+      const segs = line.split('~');
+      if (segs.length < 5) return;
+      const mkt = segs[3];
+      const code = segs[1];
+      const name = segs[2].replace(/\s*\(.*\)\s*/g, '');
+      if (mkt === 'sh' || mkt === 'sz') {
+        results.push({ code: `${mkt}${code}`, name, type: 'cn', rawCode: code });
+      } else if (mkt === 'us') {
+        results.push({ code: `${mkt}${code}`, name, type: 'us', rawCode: code });
+      }
+    });
+    // 去重
+    const seen = new Set();
+    const unique = results.filter(r => {
+      if (seen.has(r.code)) return false;
+      seen.add(r.code);
+      return true;
+    });
+    return jsonResponse({ success: true, data: unique });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 股票实时行情（代理 qt.gtimg.cn）
+// ============================================================
+async function handleStockQuote(url) {
+  const codes = url.searchParams.get("codes");
+  if (!codes || codes.trim().length === 0) {
+    return jsonResponse({ success: false, error: "缺少股票代码" }, 400);
+  }
+  try {
+    const resp = await fetch(`https://qt.gtimg.cn/q=${codes}`, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }
+    });
+    const text = await resp.text();
+    const data = [];
+    const re = /v_(\w+)="([^"]+)"/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const fields = m[2].split('~');
+      if (fields.length < 40) continue;
+      data.push({
+        code: fields[2],
+        name: fields[1],
+        price: parseFloat(fields[3]),
+        prevClose: parseFloat(fields[4]),
+        open: parseFloat(fields[5]),
+        volume: parseFloat(fields[6]) || 0,
+        high: parseFloat(fields[33]),
+        low: parseFloat(fields[34]),
+        change: parseFloat(fields[31]),
+        pct: parseFloat(fields[32]),
+        marketCap: parseFloat(fields[45]) || 0,
+        turnover: parseFloat(fields[38]) || 0,
+        time: fields[30]
+      });
+    }
+    return jsonResponse({ success: true, data });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }

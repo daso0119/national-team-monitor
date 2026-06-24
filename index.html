@@ -74,11 +74,11 @@
   .footnote { margin-top: 18px; text-align: center; font-size: 11px; color: var(--text2); }
   .footnote a { color: var(--blue); text-decoration: none; }
 
-  .stock-search { position: relative; width: 240px; }
+  .stock-search { position: relative; width: 100%; margin-bottom: 10px; }
   .stock-search input {
     width: 100%; padding: 8px 12px; border-radius: 8px;
-    border: 1px solid var(--border); background: var(--card-bg); color: var(--text);
-    font-size: 13px; outline: none;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.04); color: var(--text);
+    font-size: 13px; outline: none; transition: border-color 0.2s;
   }
   .stock-search input:focus { border-color: var(--blue); }
   .search-dropdown {
@@ -122,10 +122,6 @@
 
 <div class="header">
   <h1>国家队资金监控</h1>
-  <div class="stock-search">
-    <input type="text" id="stockInput" placeholder="搜索股票代码/名称..." autocomplete="off">
-    <div class="search-dropdown" id="searchDropdown"></div>
-  </div>
   <div class="status-bar">
     <span id="statusText">加载中...</span>
     <div class="dot stale" id="statusDot"></div>
@@ -136,7 +132,11 @@
 <!-- 自选股票 -->
 <div class="row row-watch" id="watchRow">
   <div class="card">
-    <h2>自选股票 <span style="font-size:10px;color:var(--text2);font-weight:400;">支持A股/美股 · 输入代码或名称搜索添加</span></h2>
+    <h2>自选股票</h2>
+    <div class="stock-search">
+      <input type="text" id="stockInput" placeholder="输入股票代码或名称搜索 (支持A股/美股)..." autocomplete="off">
+      <div class="search-dropdown" id="searchDropdown"></div>
+    </div>
     <div class="watch-grid" id="watchGrid"></div>
     <div id="watchEmpty" style="font-size:11px;color:var(--text2);padding:10px 0;">暂无自选，在上方搜索框输入股票代码或名称添加</div>
   </div>
@@ -473,32 +473,11 @@ async function loadWatchQuotes() {
   if (list.length === 0) return;
   const codes = list.map(s => s.code).join(',');
   try {
-    const url = `https://qt.gtimg.cn/q=${codes}`;
-    const resp = await fetch(url);
-    const text = await resp.text();
+    const resp = await fetch(`/api/stock/quote?codes=${encodeURIComponent(codes)}`);
+    const json = await resp.json();
+    if (!json.success) return;
     const results = {};
-    const re = /v_(\w+)="([^"]+)"/g;
-    let m;
-    while ((m = re.exec(text)) !== null) {
-      const fullCode = m[1];
-      const fields = m[2].split('~');
-      if (fields.length < 40) continue;
-      const code = fields[2];
-      results[code] = {
-        name: fields[1],
-        price: fields[3],
-        prevClose: fields[4],
-        open: fields[5],
-        volume: fields[6],
-        high: fields[33],
-        low: fields[34],
-        change: fields[31],
-        pct: fields[32],
-        marketCap: fields[45],
-        turnover: fields[38],
-        time: fields[30]
-      };
-    }
+    json.data.forEach(item => { results[item.code] = item; });
     // 渲染到卡片
     list.forEach(s => {
       const card = document.getElementById(`wc-${s.code}`);
@@ -555,35 +534,14 @@ document.addEventListener('click', function(e) {
 
 async function searchStock(q) {
   try {
-    const url = `https://smartbox.gtimg.cn/s3/?q=${encodeURIComponent(q)}&t=all`;
-    const resp = await fetch(url);
-    const text = await resp.text();
-    // smartbox 返回格式: v_hint="1~代码~名称~市场~类型~..."
-    const results = [];
-    const lines = text.split('"');
-    lines.forEach(line => {
-      const parts = line.split('~');
-      if (parts.length < 5) return;
-      const mkt = parts[3];
-      const typ = parts[4];
-      const code = parts[1];
-      const name = parts[2];
-      // 过滤：只保留A股和美股
-      if (mkt === 'sh' || mkt === 'sz') {
-        results.push({ code: `${mkt}${code}`, name: name.replace(/\(.*?\)/g,''), type: 'cn', mkt: mkt, rawCode: code });
-      } else if (mkt === 'us') {
-        results.push({ code: `${mkt}${code}`, name: name.replace(/\(.*?\)/g,''), type: 'us', mkt: mkt, rawCode: code });
-      }
-    });
-    // 去重（按code）
-    const seen = new Set();
-    const unique = results.filter(r => { if (seen.has(r.code)) return false; seen.add(r.code); return true; }).slice(0, 10);
-    
-    if (unique.length === 0) {
+    const resp = await fetch(`/api/stock/search?q=${encodeURIComponent(q)}`);
+    const json = await resp.json();
+    if (!json.success || !json.data) {
       searchDropdown.innerHTML = '<div class="search-item" style="color:var(--text2);cursor:default">未找到匹配股票</div>';
       searchDropdown.classList.add('active');
       return;
     }
+    const unique = json.data.slice(0, 10);
     searchDropdown.innerHTML = unique.map(r => `
       <div class="search-item" onclick="addToWatch('${r.code}','${r.name}','${r.type}');searchDropdown.classList.remove('active');stockInput.value=''">
         <span>${r.name}</span>
