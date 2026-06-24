@@ -745,24 +745,30 @@ async function handleStockQuote(url) {
     const resp = await fetch(`https://qt.gtimg.cn/q=${codes}`, {
       headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }
     });
-    const text = await resp.text();
+    // qt 接口返回 GBK 编码，需要正确解码
+    const buffer = await resp.arrayBuffer();
+    const decoder = new TextDecoder("gbk");
+    const text = decoder.decode(buffer);
     const data = [];
     const re = /v_(\w+)="([^"]+)"/g;
     let m;
     while ((m = re.exec(text)) !== null) {
-      const fields = m[2].split('~');
+      const fullCode = m[1]; // 含市场前缀: sh600519, usAAPL
+      const raw = m[2];
+      const fields = raw.split('~');
       if (fields.length < 40) continue;
       data.push({
-        code: fields[2],
+        code: fullCode,          // 完整代码: sh600519 / usAAPL
+        rawCode: fields[2],      // 原始代码: 600519 / AAPL.OQ
         name: fields[1],
-        price: parseFloat(fields[3]),
-        prevClose: parseFloat(fields[4]),
-        open: parseFloat(fields[5]),
+        price: parseFloat(fields[3]) || 0,
+        prevClose: parseFloat(fields[4]) || 0,
+        open: parseFloat(fields[5]) || 0,
         volume: parseFloat(fields[6]) || 0,
-        high: parseFloat(fields[33]),
-        low: parseFloat(fields[34]),
-        change: parseFloat(fields[31]),
-        pct: parseFloat(fields[32]),
+        high: parseFloat(fields[33]) || 0,
+        low: parseFloat(fields[34]) || 0,
+        change: parseFloat(fields[31]) || 0,
+        pct: parseFloat(fields[32]) || 0,
         marketCap: parseFloat(fields[45]) || 0,
         turnover: parseFloat(fields[38]) || 0,
         time: fields[30]
