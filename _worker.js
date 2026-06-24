@@ -695,18 +695,28 @@ async function handleStockSearch(url) {
       headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }
     });
     const text = await resp.text();
-    // 解析 smartbox 返回格式: v_hint="1~代码~名称~市场~类型~..."
+    // 格式: v_hint="市场~代码~Unicode名称~拼音~类型^市场~代码~..."
     const results = [];
-    const parts = text.split('"');
-    parts.forEach(line => {
-      const segs = line.split('~');
+    const m = text.match(/v_hint="([^"]*)"/);
+    if (!m || !m[1]) return jsonResponse({ success: true, data: [] });
+    
+    // 解码 Unicode 转义
+    const decoded = m[1].replace(/\\u([\da-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    
+    // 多个结果用 ^ 分隔
+    const items = decoded.split('^');
+    items.forEach(item => {
+      const segs = item.split('~');
       if (segs.length < 5) return;
-      const mkt = segs[3];
-      const code = segs[1];
-      const name = segs[2].replace(/\s*\(.*\)\s*/g, '');
+      const mkt = segs[0];
+      let code = segs[1];
+      const name = segs[2];
+      // 只保留A股和美股
       if (mkt === 'sh' || mkt === 'sz') {
         results.push({ code: `${mkt}${code}`, name, type: 'cn', rawCode: code });
       } else if (mkt === 'us') {
+        // 美股代码去掉 .OQ/.N 等后缀
+        code = code.replace(/\.(oq?|n|am|ar)$/i, '').toUpperCase();
         results.push({ code: `${mkt}${code}`, name, type: 'us', rawCode: code });
       }
     });
