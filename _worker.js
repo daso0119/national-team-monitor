@@ -435,6 +435,7 @@ async function handleETFList(env) {
     }
 
     // D1: 每日持久化 ETF 快照，供历史查询
+    let d1Error = null;
     if (env && env.DB) {
       const today = new Date().toISOString().slice(0, 10);
       try {
@@ -446,10 +447,12 @@ async function handleETFList(env) {
             `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?, ?, ?, ?, ?)`
           ).bind(etf.code, today, etf.turnover, etf.price, etf.changePct).run();
         }
-      } catch (e) { /* D1 写入失败静默 */ }
+      } catch (e) { d1Error = "ETF_D1_WRITE: " + e.message; }
+    } else {
+      d1Error = "ETF_D1_SKIP: env=" + (env ? "has_env" : "null") + " env.DB=" + (env && env.DB ? "ok" : "missing");
     }
 
-    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result });
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, d1Error });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
