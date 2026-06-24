@@ -74,6 +74,45 @@
   .footnote { margin-top: 18px; text-align: center; font-size: 11px; color: var(--text2); }
   .footnote a { color: var(--blue); text-decoration: none; }
 
+  .stock-search { position: relative; width: 240px; }
+  .stock-search input {
+    width: 100%; padding: 8px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--card-bg); color: var(--text);
+    font-size: 13px; outline: none;
+  }
+  .stock-search input:focus { border-color: var(--blue); }
+  .search-dropdown {
+    position: absolute; top: 100%; left: 0; right: 0; z-index: 100;
+    background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px;
+    max-height: 300px; overflow-y: auto; display: none; margin-top: 4px;
+  }
+  .search-dropdown.active { display: block; }
+  .search-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 12px; cursor: pointer; font-size: 12px; border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+  .search-item:hover { background: rgba(66,165,245,0.1); }
+  .search-item .code { color: var(--text2); font-size: 10px; font-family: monospace; }
+  .search-item .type { font-size: 9px; padding: 1px 4px; border-radius: 2px; margin-left: 6px; }
+  .search-item .type.cn { background: rgba(239,83,80,0.15); color: var(--red); }
+  .search-item .type.us { background: rgba(66,165,245,0.15); color: var(--blue); }
+
+  .row-watch { margin-bottom: 14px; }
+  .watch-grid { display: flex; gap: 10px; flex-wrap: wrap; }
+  .watch-card {
+    background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 14px; min-width: 200px; flex: 0 0 auto; position: relative;
+  }
+  .watch-card .close-btn {
+    position: absolute; top: 6px; right: 8px; color: var(--text2); cursor: pointer;
+    font-size: 14px; line-height: 1; opacity: 0; transition: opacity 0.2s;
+  }
+  .watch-card:hover .close-btn { opacity: 1; }
+  .watch-card .wc-name { font-size: 13px; font-weight: 600; margin-bottom: 4px; color: var(--text); }
+  .watch-card .wc-price { font-size: 18px; font-weight: 700; margin-bottom: 2px; }
+  .watch-card .wc-change { font-size: 12px; }
+  .watch-card .wc-info { font-size: 10px; color: var(--text2); margin-top: 4px; display: flex; gap: 12px; }
+
   @media (max-width: 1100px) {
     .row-2a, .row-2b, .row-2c { grid-template-columns: 1fr; }
   }
@@ -83,10 +122,23 @@
 
 <div class="header">
   <h1>国家队资金监控</h1>
+  <div class="stock-search">
+    <input type="text" id="stockInput" placeholder="搜索股票代码/名称..." autocomplete="off">
+    <div class="search-dropdown" id="searchDropdown"></div>
+  </div>
   <div class="status-bar">
     <span id="statusText">加载中...</span>
     <div class="dot stale" id="statusDot"></div>
     <span id="updateTime"></span>
+  </div>
+</div>
+
+<!-- 自选股票 -->
+<div class="row row-watch" id="watchRow">
+  <div class="card">
+    <h2>自选股票 <span style="font-size:10px;color:var(--text2);font-weight:400;">支持A股/美股 · 输入代码或名称搜索添加</span></h2>
+    <div class="watch-grid" id="watchGrid"></div>
+    <div id="watchEmpty" style="font-size:11px;color:var(--text2);padding:10px 0;">暂无自选，在上方搜索框输入股票代码或名称添加</div>
   </div>
 </div>
 
@@ -365,11 +417,185 @@ function updateStatus() {
 }
 
 async function refresh() {
-  await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadConceptSplit(), loadNorthSectorRank(), loadAISuggestion()]);
+  await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadConceptSplit(), loadNorthSectorRank(), loadAISuggestion(), loadWatchQuotes()]);
   updateStatus();
 }
 refresh();
 setInterval(refresh, REFRESH_INTERVAL);
+
+// ===== 自选股票 =====
+const WATCH_STORAGE_KEY = 'ntm_watchlist';
+
+function getWatchList() {
+  try { return JSON.parse(localStorage.getItem(WATCH_STORAGE_KEY)) || []; }
+  catch { return []; }
+}
+
+function saveWatchList(list) {
+  localStorage.setItem(WATCH_STORAGE_KEY, JSON.stringify(list));
+}
+
+function addToWatch(code, name, type) {
+  const list = getWatchList();
+  if (list.find(s => s.code === code)) return;
+  list.push({ code, name, type });
+  saveWatchList(list);
+  renderWatch();
+  loadWatchQuotes();
+}
+
+function removeFromWatch(code) {
+  const list = getWatchList().filter(s => s.code !== code);
+  saveWatchList(list);
+  renderWatch();
+  if (list.length === 0) { document.getElementById('watchGrid').innerHTML = ''; document.getElementById('watchEmpty').style.display = ''; }
+  else loadWatchQuotes();
+}
+
+function renderWatch() {
+  const list = getWatchList();
+  const grid = document.getElementById('watchGrid');
+  const empty = document.getElementById('watchEmpty');
+  if (list.length === 0) { grid.innerHTML = ''; empty.style.display = ''; return; }
+  empty.style.display = 'none';
+  grid.innerHTML = list.map(s => `
+    <div class="watch-card" id="wc-${s.code}">
+      <span class="close-btn" onclick="removeFromWatch('${s.code}')">&times;</span>
+      <div class="wc-name">${s.name} <span style="font-size:10px;color:var(--text2)">${s.code}</span></div>
+      <div class="wc-price">--</div>
+      <div class="wc-change">加载中...</div>
+    </div>
+  `).join('');
+}
+
+async function loadWatchQuotes() {
+  const list = getWatchList();
+  if (list.length === 0) return;
+  const codes = list.map(s => s.code).join(',');
+  try {
+    const url = `https://qt.gtimg.cn/q=${codes}`;
+    const resp = await fetch(url);
+    const text = await resp.text();
+    const results = {};
+    const re = /v_(\w+)="([^"]+)"/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const fullCode = m[1];
+      const fields = m[2].split('~');
+      if (fields.length < 40) continue;
+      const code = fields[2];
+      results[code] = {
+        name: fields[1],
+        price: fields[3],
+        prevClose: fields[4],
+        open: fields[5],
+        volume: fields[6],
+        high: fields[33],
+        low: fields[34],
+        change: fields[31],
+        pct: fields[32],
+        marketCap: fields[45],
+        turnover: fields[38],
+        time: fields[30]
+      };
+    }
+    // 渲染到卡片
+    list.forEach(s => {
+      const card = document.getElementById(`wc-${s.code}`);
+      if (!card) return;
+      const q = results[s.code];
+      if (!q) {
+        card.querySelector('.wc-price').textContent = '--';
+        card.querySelector('.wc-change').textContent = '无数据';
+        return;
+      }
+      const price = parseFloat(q.price);
+      const pct = parseFloat(q.pct);
+      const change = parseFloat(q.change);
+      const color = pct > 0 ? 'var(--red)' : pct < 0 ? 'var(--green)' : 'var(--text)';
+      const arrow = pct > 0 ? '↑' : pct < 0 ? '↓' : '→';
+      card.querySelector('.wc-price').style.color = color;
+      card.querySelector('.wc-price').textContent = price.toFixed(2);
+      card.querySelector('.wc-change').innerHTML = `<span style="color:${color}">${arrow} ${change.toFixed(2)} (${pct.toFixed(2)}%)</span>`;
+      // 添加成交量和市值信息
+      const vol = parseFloat(q.volume);
+      const mktCap = parseFloat(q.marketCap);
+      let infoHTML = '';
+      if (!isNaN(vol)) infoHTML += `<span>成交量 ${vol > 1e8 ? (vol/1e8).toFixed(1)+'亿' : (vol/1e4).toFixed(0)+'万'}</span>`;
+      if (!isNaN(mktCap) && mktCap > 0) infoHTML += `<span>市值 ${mktCap>1e12?(mktCap/1e12).toFixed(2)+'万亿':(mktCap/1e8).toFixed(0)+'亿'}</span>`;
+      if (!card.querySelector('.wc-info')) {
+        const infoEl = document.createElement('div');
+        infoEl.className = 'wc-info';
+        card.appendChild(infoEl);
+      }
+      card.querySelector('.wc-info').innerHTML = infoHTML;
+    });
+  } catch (e) { console.error('loadWatchQuotes', e); }
+}
+
+// ===== 股票搜索 =====
+let searchTimer = null;
+const stockInput = document.getElementById('stockInput');
+const searchDropdown = document.getElementById('searchDropdown');
+
+stockInput.addEventListener('input', function() {
+  clearTimeout(searchTimer);
+  const q = this.value.trim();
+  if (q.length < 1) { searchDropdown.classList.remove('active'); return; }
+  searchTimer = setTimeout(() => searchStock(q), 300);
+});
+
+stockInput.addEventListener('focus', function() {
+  if (this.value.trim().length >= 1) searchDropdown.classList.add('active');
+});
+
+document.addEventListener('click', function(e) {
+  if (!e.target.closest('.stock-search')) searchDropdown.classList.remove('active');
+});
+
+async function searchStock(q) {
+  try {
+    const url = `https://smartbox.gtimg.cn/s3/?q=${encodeURIComponent(q)}&t=all`;
+    const resp = await fetch(url);
+    const text = await resp.text();
+    // smartbox 返回格式: v_hint="1~代码~名称~市场~类型~..."
+    const results = [];
+    const lines = text.split('"');
+    lines.forEach(line => {
+      const parts = line.split('~');
+      if (parts.length < 5) return;
+      const mkt = parts[3];
+      const typ = parts[4];
+      const code = parts[1];
+      const name = parts[2];
+      // 过滤：只保留A股和美股
+      if (mkt === 'sh' || mkt === 'sz') {
+        results.push({ code: `${mkt}${code}`, name: name.replace(/\(.*?\)/g,''), type: 'cn', mkt: mkt, rawCode: code });
+      } else if (mkt === 'us') {
+        results.push({ code: `${mkt}${code}`, name: name.replace(/\(.*?\)/g,''), type: 'us', mkt: mkt, rawCode: code });
+      }
+    });
+    // 去重（按code）
+    const seen = new Set();
+    const unique = results.filter(r => { if (seen.has(r.code)) return false; seen.add(r.code); return true; }).slice(0, 10);
+    
+    if (unique.length === 0) {
+      searchDropdown.innerHTML = '<div class="search-item" style="color:var(--text2);cursor:default">未找到匹配股票</div>';
+      searchDropdown.classList.add('active');
+      return;
+    }
+    searchDropdown.innerHTML = unique.map(r => `
+      <div class="search-item" onclick="addToWatch('${r.code}','${r.name}','${r.type}');searchDropdown.classList.remove('active');stockInput.value=''">
+        <span>${r.name}</span>
+        <span><span class="code">${r.rawCode}</span><span class="type ${r.type}">${r.type==='cn'?'A股':'美股'}</span></span>
+      </div>
+    `).join('');
+    searchDropdown.classList.add('active');
+  } catch (e) { console.error('searchStock', e); }
+}
+
+// 页面加载时渲染自选列表
+renderWatch();
 </script>
 </body>
 </html>
