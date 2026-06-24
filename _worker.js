@@ -442,6 +442,10 @@ async function handleETFList(env) {
         await env.DB.prepare(
           `CREATE TABLE IF NOT EXISTS etf_daily (code TEXT NOT NULL, date TEXT NOT NULL, volume REAL, price REAL, change_pct REAL, PRIMARY KEY (code, date))`
         ).run();
+        // 硬编码测试行：验证 D1 写入通路
+        await env.DB.prepare(
+          `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES ('_TEST_', ?, 999, 1.0, 0)`
+        ).bind(today).run();
         const stmt = env.DB.prepare(
           `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?, ?, ?, ?, ?)`
         );
