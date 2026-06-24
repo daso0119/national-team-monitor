@@ -113,7 +113,20 @@
   .watch-card .wc-change { font-size: 12px; }
   .watch-card .wc-info { font-size: 10px; color: var(--text2); margin-top: 4px; display: flex; gap: 12px; }
 
+  .etf-vol-row { display: grid; gap: 14px; margin-bottom: 14px; grid-template-columns: 1fr 1fr; }
+  .etf-vol-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .etf-vol-table th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); color: var(--text2); font-weight: 500; font-size: 10px; white-space: nowrap; }
+  .etf-vol-table td { padding: 3px 6px; border-bottom: 1px solid rgba(255,255,255,0.04); white-space: nowrap; }
+  .etf-vol-table tr:hover td { background: rgba(255,255,255,0.02); }
+  .etf-vol-ratio-cell { font-weight: 600; padding: 2px 6px !important; border-radius: 3px; text-align: center; }
+  .etf-vol-highlight-yellow { background: rgba(255,213,79,0.18); color: var(--gold); }
+  .etf-vol-highlight-red { background: rgba(239,83,80,0.18); color: var(--red); }
+  .etf-vol-chart-wrap { position: relative; width: 100%; height: 100%; min-height: 220px; }
+  .etf-vol-chart-wrap canvas { display: block; }
+
   @media (max-width: 1100px) {
+    .etf-vol-row { grid-template-columns: 1fr; }
+    .etf-vol-chart-wrap { min-height: 260px; }
     .row-2a, .row-2b, .row-2c { grid-template-columns: 1fr; }
   }
 </style>
@@ -172,6 +185,23 @@
       <tbody id="etfTable"></tbody>
     </table>
     <div class="card-time" id="etfTime"></div>
+  </div>
+</div>
+
+<!-- 行2.5：ETF 量能异动 -->
+<div class="etf-vol-row" id="etfVolRow">
+  <div class="card">
+    <h2>ETF 量能异动 · 近5日成交额（亿元）</h2>
+    <table class="etf-vol-table">
+      <thead><tr><th>代码</th><th>名称</th><th>D-4</th><th>D-3</th><th>D-2</th><th>D-1</th><th>今日</th><th>异动比率</th></tr></thead>
+      <tbody id="etfVolBody"></tbody>
+    </table>
+    <div class="card-time" id="etfVolTime"></div>
+  </div>
+
+  <div class="card">
+    <h2>成交额走势</h2>
+    <div class="etf-vol-chart-wrap"><canvas id="etfVolChart"></canvas></div>
   </div>
 </div>
 
@@ -387,6 +417,163 @@ async function loadETFList() {
   } catch (e) { console.error(e); }
 }
 
+// --- ETF 量能异动 ---
+async function loadETFVolumeHistory() {
+  try {
+    const resp = await fetch("/api/etf/history?days=5&codes=sh510300,sh510050,sz159919,sh510500");
+    const json = await resp.json();
+    const tbody = document.getElementById("etfVolBody");
+    if (!json.success || !json.data) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text2);padding:20px">${json.error||"暂无ETF量能数据"}</td></tr>`;
+      return;
+    }
+    const etfNames = { "sh510300":"沪深300ETF","sh510050":"上证50ETF","sz159919":"沪深300ETF(深)","sh510500":"中证500ETF" };
+    let allDates = [];
+    const etfData = {};
+    json.data.forEach(item => {
+      const code = item.code;
+      if (!etfData[code]) etfData[code] = { name: etfNames[code] || code, rows: {} };
+      item.history.forEach(h => {
+        const d = h.date || h.trade_date;
+        if (d) {
+          etfData[code].rows[d] = (h.volume || h.amount || 0) / 1e8;
+          if (!allDates.includes(d)) allDates.push(d);
+        }
+      });
+    });
+    allDates.sort();
+    const codes = Object.keys(etfData);
+    if (codes.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text2);padding:20px">未解析到有效数据</td></tr>`;
+      return;
+    }
+
+    // 构建表格行
+    let rowsHTML = "";
+    codes.forEach(code => {
+      const etf = etfData[code];
+      const vals = allDates.map(d => etf.rows[d] || null);
+      const todayVal = vals[vals.length - 1];
+      const validVals = vals.filter(v => v != null);
+      const avg = validVals.length > 0 ? validVals.reduce((a,b)=>a+b,0) / validVals.length : 0;
+      const ratio = avg > 0 ? (todayVal ?? 0) / avg : 0;
+      let ratioClass = "";
+      if (ratio > 3.0) ratioClass = "etf-vol-highlight-red";
+      else if (ratio > 2.0) ratioClass = "etf-vol-highlight-yellow";
+      const valCells = allDates.map(v => `<td>${v!=null ? v.toFixed(2) : "-"}</td>`).join("");
+      rowsHTML += `<tr>
+        <td style="font-family:monospace;color:var(--blue)">${code}</td>
+        <td>${etf.name}</td>
+        ${valCells}
+        <td><span class="etf-vol-ratio-cell ${ratioClass}">${ratio.toFixed(2)}x</span></td>
+      </tr>`;
+    });
+    tbody.innerHTML = rowsHTML;
+    document.getElementById("etfVolTime").textContent = json.fetchedAt ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN",{hour12:false})}` : "";
+
+    // 画 Canvas 柱状图
+    drawETFVolChart(allDates, etfData, codes);
+  } catch (e) {
+    console.error("loadETFVolumeHistory", e);
+    document.getElementById("etfVolBody").innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text2);padding:20px">加载失败</td></tr>`;
+  }
+}
+
+function drawETFVolChart(dates, etfData, codes) {
+  const canvas = document.getElementById("etfVolChart");
+  if (!canvas) return;
+  const container = canvas.parentElement;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = container.getBoundingClientRect();
+  const W = rect.width;
+  const H = rect.height || 220;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.width = W + "px";
+  canvas.style.height = H + "px";
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+
+  // 暗色背景
+  ctx.fillStyle = "#1a1d28";
+  ctx.fillRect(0, 0, W, H);
+
+  const padding = { top: 30, right: 20, bottom: 40, left: 50 };
+  const chartW = W - padding.left - padding.right;
+  const chartH = H - padding.top - padding.bottom;
+  const n = dates.length;
+  if (n === 0) return;
+
+  // 收集所有值求全局范围
+  let allVals = [];
+  codes.forEach(code => {
+    const etf = etfData[code];
+    dates.forEach(d => { const v = etf.rows[d]; if (v != null) allVals.push(v); });
+  });
+  if (allVals.length === 0) return;
+  const maxVal = Math.max(...allVals) * 1.15;
+  const minVal = 0;
+
+  const valToY = v => padding.top + chartH - ((v - minVal) / (maxVal - minVal)) * chartH;
+
+  // 网格线
+  const gridLines = 5;
+  ctx.strokeStyle = "rgba(255,255,255,0.05)";
+  ctx.lineWidth = 1;
+  ctx.font = "9px -apple-system, sans-serif";
+  ctx.fillStyle = "#555";
+  ctx.textAlign = "right";
+  for (let i = 0; i <= gridLines; i++) {
+    const y = padding.top + (chartH / gridLines) * i;
+    const val = maxVal - (maxVal / gridLines) * i;
+    ctx.beginPath(); ctx.moveTo(padding.left, y); ctx.lineTo(W - padding.right, y); ctx.stroke();
+    ctx.fillText(val.toFixed(0), padding.left - 6, y + 3);
+  }
+
+  // X轴标签
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#555";
+  const groupW = chartW / n;
+  dates.forEach((d, i) => {
+    const x = padding.left + groupW * i + groupW / 2;
+    const label = d.slice(5); // MM-DD
+    ctx.fillText(label, x, H - padding.bottom + 16);
+  });
+
+  // 柱状图 - 分组柱
+  const colors = ["#42a5f5", "#ffd54f", "#26a69a", "#ef5350"];
+  const barGroupW = groupW * 0.65;
+  const barW = barGroupW / codes.length;
+  const barGap = 1;
+
+  codes.forEach((code, ci) => {
+    ctx.fillStyle = colors[ci % colors.length];
+    dates.forEach((di, i) => {
+      const v = etfData[code].rows[dates[di]];
+      if (v == null) return;
+      const x = padding.left + groupW * i + (groupW - barGroupW) / 2 + barW * ci + barGap;
+      const barWidth = barW - barGap * 2;
+      const y = valToY(v);
+      const barH = padding.top + chartH - y;
+      ctx.fillRect(x, y, barWidth, barH);
+    });
+  });
+
+  // 图例
+  const legendY = 12;
+  let legendX = padding.left;
+  ctx.font = "10px -apple-system, sans-serif";
+  codes.forEach((code, ci) => {
+    ctx.fillStyle = colors[ci % colors.length];
+    ctx.fillRect(legendX, legendY - 8, 10, 10);
+    ctx.fillStyle = "#8888aa";
+    ctx.textAlign = "left";
+    const name = etfData[code].name;
+    ctx.fillText(name, legendX + 14, legendY);
+    legendX += ctx.measureText(name).width + 30;
+  });
+}
+
 // --- 操作推断 ---
 async function loadAISuggestion() {
   try {
@@ -417,7 +604,7 @@ function updateStatus() {
 }
 
 async function refresh() {
-  await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadConceptSplit(), loadNorthSectorRank(), loadAISuggestion(), loadWatchQuotes()]);
+  await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadConceptSplit(), loadNorthSectorRank(), loadAISuggestion(), loadWatchQuotes(), loadETFVolumeHistory()]);
   updateStatus();
 }
 refresh();
