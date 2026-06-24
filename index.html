@@ -273,7 +273,7 @@ async function loadNorthFlow() {
       return;
     }
     const data = json.data;
-    const labels = data.map(d => d.time.slice(11, 16));
+    const labels = data.map(d => d.time);
     const totals = data.map(d => d.total / 1e8);
     const s = json.summary;
     container.innerHTML = `
@@ -501,7 +501,7 @@ async function loadWatchQuotes() {
       const mktCap = parseFloat(q.marketCap);
       let infoHTML = '';
       if (!isNaN(vol)) infoHTML += `<span>成交量 ${vol > 1e8 ? (vol/1e8).toFixed(1)+'亿' : (vol/1e4).toFixed(0)+'万'}</span>`;
-      if (!isNaN(mktCap) && mktCap > 0) infoHTML += `<span>市值 ${mktCap>1e12?(mktCap/1e12).toFixed(2)+'万亿':(mktCap/1e8).toFixed(0)+'亿'}</span>`;
+      if (!isNaN(mktCap) && mktCap > 0) infoHTML += `<span>市值 ${mktCap>=10000?(mktCap/10000).toFixed(2)+'万亿':mktCap.toFixed(0)+'亿'}</span>`;
       if (!card.querySelector('.wc-info')) {
         const infoEl = document.createElement('div');
         infoEl.className = 'wc-info';
