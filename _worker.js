@@ -479,8 +479,7 @@ async function handleETFHistory(env, url) {
         : `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? AND date >= date('now', ? || ' days', 'localtime') ORDER BY date ASC`;
       const params = debugAll ? [code] : [code, `-${days}`];
       const stmt = env.DB.prepare(sql);
-      for (const p of params) stmt.bind(p);
-      const rows = await stmt.all();
+      const rows = await stmt.bind(...params).all();
       result.push({ code, history: rows.results || [] });
     }
 
