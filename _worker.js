@@ -438,6 +438,9 @@ async function handleETFList(env) {
     if (env && env.DB) {
       const today = new Date().toISOString().slice(0, 10);
       try {
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS etf_daily (code TEXT NOT NULL, date TEXT NOT NULL, volume REAL, price REAL, change_pct REAL, PRIMARY KEY (code, date))`
+        ).run();
         for (const etf of result) {
           await env.DB.prepare(
             `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?, ?, ?, ?, ?)`
