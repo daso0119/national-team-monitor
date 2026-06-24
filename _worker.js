@@ -470,12 +470,17 @@ async function handleETFHistory(env, url) {
   const codesParam = url.searchParams.get("codes") || "sh510300,sh510050,sz159919,sh510500";
   const codes = codesParam.split(",").map(c => c.trim()).filter(Boolean);
 
+  const debugAll = url.searchParams.get("debug") === "1";
   try {
     const result = [];
     for (const code of codes) {
-      const rows = await env.DB.prepare(
-        `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? AND date >= date('now', ? || ' days', 'localtime') ORDER BY date ASC`
-      ).bind(code, `-${days}`).all();
+      const sql = debugAll
+        ? `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? ORDER BY date ASC`
+        : `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? AND date >= date('now', ? || ' days', 'localtime') ORDER BY date ASC`;
+      const params = debugAll ? [code] : [code, `-${days}`];
+      const stmt = env.DB.prepare(sql);
+      for (const p of params) stmt.bind(p);
+      const rows = await stmt.all();
       result.push({ code, history: rows.results || [] });
     }
 
