@@ -456,8 +456,11 @@ async function handleETFList(env) {
 
         // 验证：写入后立刻查询确认
         const check = await env.DB.prepare(`SELECT COUNT(*) as cnt FROM etf_daily WHERE date = ?`).bind(today).first();
+        const sample = await env.DB.prepare(`SELECT code, date, volume FROM etf_daily WHERE date = ? LIMIT 1`).bind(today).first();
         if (!check || check.cnt === 0) {
-          d1WriteError = "D1 写入后验证失败：查询返回 0 条";
+          d1WriteError = "验证失败：COUNT=0";
+        } else {
+          d1WriteError = `验证OK：共${check.cnt}行，样本=${sample ? sample.code + '/' + sample.date + '/' + sample.volume : 'null'}`;
         }
       } catch (e) {
         d1WriteError = "D1 write error: " + e.message;
