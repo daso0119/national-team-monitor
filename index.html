@@ -257,6 +257,13 @@
 const REFRESH_INTERVAL = 60000;
 let northChart = null;
 
+// HTML 转义函数，防止 XSS
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
 const SUB_SECTORS = {
   "电子": "半导体、元件、消费电子、光学光电子、电子化学品",
   "医药生物": "化学制药、中药、生物制品、医疗器械、医疗服务",
@@ -436,7 +443,7 @@ async function loadETFVolumeHistory() {
       item.history.forEach(h => {
         const d = h.date || h.trade_date;
         if (d) {
-          etfData[code].rows[d] = (h.volume || h.amount || 0);
+          etfData[code].rows[d] = Number(h.volume || h.amount || 0);
           if (!allDates.includes(d)) allDates.push(d);
         }
       });
@@ -452,7 +459,7 @@ async function loadETFVolumeHistory() {
     let rowsHTML = "";
     codes.forEach(code => {
       const etf = etfData[code];
-      const vals = allDates.map(d => etf.rows[d] || null);
+      const vals = allDates.map(d => etf.rows[d] ?? null);
       const todayVal = vals[vals.length - 1];
       const validVals = vals.filter(v => v != null);
       const avg = validVals.length > 0 ? validVals.reduce((a,b)=>a+b,0) / validVals.length : 0;
@@ -734,9 +741,9 @@ async function searchStock(q) {
     }
     const unique = json.data.slice(0, 10);
     searchDropdown.innerHTML = unique.map(r => `
-      <div class="search-item" onclick="addToWatch('${r.code}','${r.name}','${r.type}');searchDropdown.classList.remove('active');stockInput.value=''">
-        <span>${r.name}</span>
-        <span><span class="code">${r.rawCode}</span><span class="type ${r.type}">${r.type==='cn'?'A股':'美股'}</span></span>
+      <div class="search-item" onclick="addToWatch('${escapeHtml(r.code)}','${escapeHtml(r.name)}','${escapeHtml(r.type)}');searchDropdown.classList.remove('active');stockInput.value=''">
+        <span>${escapeHtml(r.name)}</span>
+        <span><span class="code">${escapeHtml(r.rawCode)}</span><span class="type ${escapeHtml(r.type)}">${r.type==='cn'?'A股':'美股'}</span></span>
       </div>
     `).join('');
     searchDropdown.classList.add('active');

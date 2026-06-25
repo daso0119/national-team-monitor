@@ -43,6 +43,22 @@ export default {
 };
 
 // ============================================================
+// 辅助函数
+// ============================================================
+/**
+ * 获取北京时间（UTC+8）的本地日期字符串 YYYY-MM-DD
+ * 替代 toISOString().slice(0,10) 避免 UTC 时区偏差
+ */
+function getLocalDate(offsetDays = 0) {
+  const cnNow = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Shanghai" }));
+  cnNow.setDate(cnNow.getDate() + offsetDays);
+  const y = cnNow.getFullYear();
+  const m = String(cnNow.getMonth() + 1).padStart(2, "0");
+  const d = String(cnNow.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+// ============================================================
 // 北向资金实时（同花顺 hexin.cn）+ D1 存储
 // ============================================================
 async function handleNorthFlowRealtime(env) {
@@ -62,7 +78,7 @@ async function handleNorthFlowRealtime(env) {
     const text = await resp.text();
     let data;
     try { data = JSON.parse(text); } catch {
-      return jsonResponse({ success: false, error: "北向资金数据不可用（非交易时段）" }, 502);
+      return jsonResponse({ success: false, error: "北向资金数据不可用（非交易时段）" }, 502, 0);
     }
 
     const times = data.time || [];
@@ -73,7 +89,7 @@ async function handleNorthFlowRealtime(env) {
       return jsonResponse({
         success: false,
         error: "非交易时段暂无北向资金数据，请于交易日 9:30-15:00 查看"
-      });
+      }, 200, 300); // 非交易时段可缓存 5 分钟
     }
 
     const result = [];
@@ -111,7 +127,7 @@ async function handleNorthFlowRealtime(env) {
       fetchedAt: new Date().toISOString(),
       data: result,
       summary: { sh: last.sh, sz: last.sz, total: last.total }
-    });
+    }, 200, 10);
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
@@ -190,7 +206,7 @@ async function handleSectorQuote(env) {
 
     // D1: 每天存一次
     if (env.DB) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getLocalDate();
       try {
         const existing = await env.DB.prepare(
           "SELECT id FROM sector_quote WHERE date = ? LIMIT 1"
@@ -312,10 +328,12 @@ async function handleConceptQuote(env) {
     // 按今日涨跌幅降序
     result.sort((a, b) => b.changePct - a.changePct);
 
-    // 若匹配结果不足 10 条，取全量非噪音板块兜底
+    // 若匹配结果不足 10 条，取全量非噪音板块兜底（去重）
     if (result.length < 10) {
+      const existingNames = new Set(result.map(r => r.name));
       for (const r of allList) {
         if (EXCLUDE_PATTERNS.some(p => r.name.includes(p))) continue;
+        if (existingNames.has(r.name)) continue; // 去重：已在关键词匹配结果中
         result.push({
           code: r.code || "",
           name: r.name,
@@ -342,6 +360,9 @@ async function handleConceptQuote(env) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
 }
+
+const CACHE_RT = 10;  // 实时数据缓存 10 秒
+const CACHE_HISTORY = 30;  // 历史/静态数据缓存 30 秒
 
 // ============================================================
 // 北向行业资金流向（push2 板块 API 替代，原东财 datacenter 已失效）
@@ -437,7 +458,7 @@ async function handleETFList(env) {
     // D1: 每日持久化 ETF 快照，供历史查询
     let d1WriteError = null;
     if (env && env.DB) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getLocalDate();
       try {
         // 先建表（不带 PRIMARY KEY，避免冲突干扰排查）
         await env.DB.prepare(
@@ -471,8 +492,7 @@ async function handleETFList(env) {
       }
     }
 
-    const d1Debug = !env || !env.DB ? { status: "D1 未绑定" } : (d1WriteError || { status: "OK (no write attempted?)" });
-    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, d1Debug });
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
@@ -486,18 +506,15 @@ async function handleETFHistory(env, url) {
     return jsonResponse({ success: false, error: "D1 未绑定" }, 500);
   }
 
-  const days = parseInt(url.searchParams.get("days") || "5", 10);
+  const days = Math.min(Math.max(parseInt(url.searchParams.get("days") || "5", 10) || 5, 1), 90);
   const codesParam = url.searchParams.get("codes") || "sh510300,sh510050,sz159919,sh510500";
-  const codes = codesParam.split(",").map(c => c.trim()).filter(Boolean);
+  const codes = codesParam.split(",").map(c => c.trim()).filter(Boolean).slice(0, 20);
 
-  const debugAll = url.searchParams.get("debug") === "1";
   try {
     const result = [];
     for (const code of codes) {
-      const sql = debugAll
-        ? `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? ORDER BY date ASC`
-        : `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? AND date >= date('now', ? || ' days', 'localtime') ORDER BY date ASC`;
-      const params = debugAll ? [code] : [code, `-${days}`];
+      const sql = `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? AND date >= date('now', ? || ' days', 'localtime') ORDER BY date ASC`;
+      const params = [code, `-${days}`];
       const stmt = env.DB.prepare(sql);
       const rows = await stmt.bind(...params).all();
       result.push({ code, history: rows.results || [] });
@@ -518,8 +535,8 @@ async function handleAISuggestion(env) {
   }
 
   try {
-    const today = new Date().toISOString().slice(0, 10);
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const today = getLocalDate();
+    const yesterday = getLocalDate(-1);
 
     // 1. 北向资金：今天 vs 昨天累计
     const [todayFlow, yesterdayFlow, todaySectors, yesterdaySectors] = await Promise.all([
@@ -649,7 +666,7 @@ async function handleAISuggestion(env) {
         northFlow: {
           today: { total: tTodayB, trend: tTodayB > 0 ? "流入" : "流出" },
           yesterday: { total: tYesterdayB },
-          note: tYesterday === today ? "昨日数据不可用，仅限今日分析" : null
+          note: (tYesterdayB && tYesterdayB === tTodayB) ? "昨日数据不可用，仅限今日分析" : null
         },
         sectors: {
           topGainers: top3.map(s => ({ name: s.name, changePct: s.change_pct })),
@@ -758,9 +775,12 @@ async function handleDataSnapshot(env, url) {
 // 股票搜索（代理 smartbox.gtimg.cn，绕过浏览器跨域限制）
 // ============================================================
 async function handleStockSearch(url) {
-  const q = url.searchParams.get("q");
-  if (!q || q.trim().length === 0) {
+  const q = (url.searchParams.get("q") || "").trim();
+  if (!q) {
     return jsonResponse({ success: false, error: "缺少搜索关键词" }, 400);
+  }
+  if (q.length > 30) {
+    return jsonResponse({ success: false, error: "搜索关键词过长" }, 400);
   }
   try {
     const resp = await fetch(`https://smartbox.gtimg.cn/s3/?q=${encodeURIComponent(q)}&t=all`, {
@@ -798,7 +818,7 @@ async function handleStockSearch(url) {
       if (seen.has(r.code)) return false;
       seen.add(r.code);
       return true;
-    });
+    }).slice(0, 20); // 限制返回数量
     return jsonResponse({ success: true, data: unique });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
@@ -809,12 +829,17 @@ async function handleStockSearch(url) {
 // 股票实时行情（代理 qt.gtimg.cn）
 // ============================================================
 async function handleStockQuote(url) {
-  const codes = url.searchParams.get("codes");
-  if (!codes || codes.trim().length === 0) {
+  const codes = (url.searchParams.get("codes") || "").trim();
+  if (!codes) {
+    return jsonResponse({ success: false, error: "缺少股票代码" }, 400);
+  }
+  // 限制查询数量
+  const codeList = codes.split(",").map(c => c.trim()).filter(Boolean).slice(0, 50);
+  if (codeList.length === 0) {
     return jsonResponse({ success: false, error: "缺少股票代码" }, 400);
   }
   try {
-    const resp = await fetch(`https://qt.gtimg.cn/q=${codes}`, {
+    const resp = await fetch(`https://qt.gtimg.cn/q=${codeList.join(",")}`, {
       headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }
     });
     // qt 接口返回 GBK 编码，需要正确解码
@@ -852,14 +877,14 @@ async function handleStockQuote(url) {
   }
 }
 
-function jsonResponse(data, status = 200) {
+function jsonResponse(data, status = 200, maxAge = 30) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET",
-      "Cache-Control": "public, max-age=30"
+      "Cache-Control": `public, max-age=${maxAge}`
     }
   });
 }
