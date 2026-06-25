@@ -604,6 +604,7 @@ function updateStatus() {
 }
 
 async function refresh() {
+  renderWatch();
   await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadConceptSplit(), loadNorthSectorRank(), loadAISuggestion(), loadWatchQuotes(), loadETFVolumeHistory()]);
   updateStatus();
 }

@@ -420,7 +420,7 @@ async function handleETFList(env) {
       const fields = match[2].split("~");
 
       result.push({
-        code: fields[2],
+        code: match[1],
         name: fields[1],
         price: parseFloat(fields[3]) || 0,
         changePct: parseFloat(fields[32]) || 0,
