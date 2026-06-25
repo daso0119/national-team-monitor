@@ -435,24 +435,37 @@ async function handleETFList(env) {
     }
 
     // D1: 每日持久化 ETF 快照，供历史查询
+    let d1WriteError = null;
     if (env && env.DB) {
-           const today = new Date().toISOString().slice(0, 10);
+      const today = new Date().toISOString().slice(0, 10);
       try {
+        // 先建表（不带 PRIMARY KEY，避免冲突干扰排查）
         await env.DB.prepare(
-          `CREATE TABLE IF NOT EXISTS etf_daily (code TEXT NOT NULL, date TEXT NOT NULL, volume REAL, price REAL, change_pct REAL, PRIMARY KEY (code, date))`
+          `CREATE TABLE IF NOT EXISTS etf_daily (code TEXT, date TEXT, volume REAL, price REAL, change_pct REAL)`
         ).run();
+
+        // 先删当日旧数据，再写入（替代 INSERT OR REPLACE）
+        await env.DB.prepare(`DELETE FROM etf_daily WHERE date = ?`).bind(today).run();
+
         for (const etf of result) {
-          await env.DB.prepare(
-            `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?1, ?2, ?3, ?4, ?5)`
-          ).bind(etf.code, today, etf.turnover, etf.price, etf.changePct).run();
+          const stmt = env.DB.prepare(
+            `INSERT INTO etf_daily (code, date, volume, price, change_pct) VALUES (?, ?, ?, ?, ?)`
+          ).bind(etf.code, today, etf.turnover, etf.price, etf.changePct);
+          await stmt.run();
+        }
+
+        // 验证：写入后立刻查询确认
+        const check = await env.DB.prepare(`SELECT COUNT(*) as cnt FROM etf_daily WHERE date = ?`).bind(today).first();
+        if (!check || check.cnt === 0) {
+          d1WriteError = "D1 写入后验证失败：查询返回 0 条";
         }
       } catch (e) {
-        console.error("D1 ETF write failed:", e.message);
+        d1WriteError = "D1 write error: " + e.message;
       }
     }
 
-    const d1Error = (env && env.DB) ? null : "D1 未绑定（无 env.DB）";
-    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, d1Error });
+    const d1Status = !env || !env.DB ? "D1 未绑定" : (d1WriteError || "OK");
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, d1Status });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
