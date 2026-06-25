@@ -436,7 +436,7 @@ async function loadETFVolumeHistory() {
       item.history.forEach(h => {
         const d = h.date || h.trade_date;
         if (d) {
-          etfData[code].rows[d] = (h.volume || h.amount || 0) / 1e8;
+          etfData[code].rows[d] = (h.volume || h.amount || 0);
           if (!allDates.includes(d)) allDates.push(d);
         }
       });
