@@ -471,8 +471,8 @@ async function loadETFVolumeHistory() {
     tbody.innerHTML = rowsHTML;
     document.getElementById("etfVolTime").textContent = json.fetchedAt ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN",{hour12:false})}` : "";
 
-    // 画 Canvas 柱状图
-    drawETFVolChart(allDates, etfData, codes);
+    // 画 Canvas 柱状图（独立 try-catch，图表失败不影响表格）
+    try { drawETFVolChart(allDates, etfData, codes); } catch (e) { console.error("drawETFVolChart", e); }
   } catch (e) {
     console.error("loadETFVolumeHistory", e);
     document.getElementById("etfVolBody").innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text2);padding:20px">加载失败</td></tr>`;
@@ -487,11 +487,13 @@ function drawETFVolChart(dates, etfData, codes) {
   const rect = container.getBoundingClientRect();
   const W = rect.width;
   const H = rect.height || 220;
+  if (W < 10 || H < 10) return;
   canvas.width = W * dpr;
   canvas.height = H * dpr;
   canvas.style.width = W + "px";
   canvas.style.height = H + "px";
   const ctx = canvas.getContext("2d");
+  if (!ctx) return;
   ctx.scale(dpr, dpr);
 
   // 暗色背景
@@ -658,7 +660,8 @@ function renderWatch() {
 
 async function loadWatchQuotes() {
   const list = getWatchList();
-  if (list.length === 0) return;
+  if (list.length === 0) { document.getElementById('watchEmpty').style.display = ''; return; }
+  document.getElementById('watchEmpty').style.display = 'none';
   const codes = list.map(s => s.code).join(',');
   try {
     const resp = await fetch(`/api/stock/quote?codes=${encodeURIComponent(codes)}`);
