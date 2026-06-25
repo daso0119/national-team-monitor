@@ -454,21 +454,25 @@ async function handleETFList(env) {
           await stmt.run();
         }
 
-        // 验证：写入后立刻查询确认
-        const check = await env.DB.prepare(`SELECT COUNT(*) as cnt FROM etf_daily WHERE date = ?`).bind(today).first();
-        const sample = await env.DB.prepare(`SELECT code, date, volume FROM etf_daily WHERE date = ? LIMIT 1`).bind(today).first();
-        if (!check || check.cnt === 0) {
-          d1WriteError = "验证失败：COUNT=0";
-        } else {
-          d1WriteError = `验证OK：共${check.cnt}行，样本=${sample ? sample.code + '/' + sample.date + '/' + sample.volume : 'null'}`;
-        }
+        // 验证：写入后立刻查询确认——使用 all() 读取全部数据
+        const verifyRows = await env.DB.prepare(
+          `SELECT code, date, volume, price, change_pct FROM etf_daily WHERE date = ? ORDER BY code`
+        ).bind(today).all();
+        d1WriteError = {
+          count: verifyRows.results ? verifyRows.results.length : 0,
+          rows: verifyRows.results ? verifyRows.results.slice(0, 3) : [],
+          tableTotal: null
+        };
+        // 再查全表总数
+        const totalCheck = await env.DB.prepare(`SELECT COUNT(*) as cnt FROM etf_daily`).first();
+        d1WriteError.tableTotal = totalCheck ? totalCheck.cnt : -1;
       } catch (e) {
         d1WriteError = "D1 write error: " + e.message;
       }
     }
 
-    const d1Status = !env || !env.DB ? "D1 未绑定" : (d1WriteError || "OK");
-    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, d1Status });
+    const d1Debug = !env || !env.DB ? { status: "D1 未绑定" } : (d1WriteError || { status: "OK (no write attempted?)" });
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, d1Debug });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
