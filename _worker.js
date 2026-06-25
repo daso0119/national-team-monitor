@@ -666,7 +666,7 @@ async function handleAISuggestion(env) {
         northFlow: {
           today: { total: tTodayB, trend: tTodayB > 0 ? "流入" : "流出" },
           yesterday: { total: tYesterdayB },
-          note: (tYesterdayB && tYesterdayB === tTodayB) ? "昨日数据不可用，仅限今日分析" : null
+          note: yesterdayData.length === 0 ? "昨日数据不可用，仅限今日分析" : null
         },
         sectors: {
           topGainers: top3.map(s => ({ name: s.name, changePct: s.change_pct })),

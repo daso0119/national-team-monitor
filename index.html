@@ -467,7 +467,10 @@ async function loadETFVolumeHistory() {
       let ratioClass = "";
       if (ratio > 3.0) ratioClass = "etf-vol-highlight-red";
       else if (ratio > 2.0) ratioClass = "etf-vol-highlight-yellow";
-      const valCells = allDates.map(v => `<td>${v!=null ? v.toFixed(2) : "-"}</td>`).join("");
+      const valCells = allDates.map(d => {
+        const v = etf.rows[d];
+        return `<td>${v != null ? v.toFixed(2) : "-"}</td>`;
+      }).join("");
       rowsHTML += `<tr>
         <td style="font-family:monospace;color:var(--blue)">${code}</td>
         <td>${etf.name}</td>
