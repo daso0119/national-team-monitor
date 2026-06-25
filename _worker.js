@@ -446,8 +446,13 @@ async function handleETFList(env) {
             `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?1, ?2, ?3, ?4, ?5)`
           ).bind(etf.code, today, etf.turnover, etf.price, etf.changePct).run();
         }
-      } catch (e) { /* D1 写入失败静默 */ }
+      } catch (e) {
+        console.error("D1 ETF write failed:", e.message);
+      }
     }
+
+    const d1Error = (env && env.DB) ? null : "D1 未绑定（无 env.DB）";
+    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, d1Error });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
