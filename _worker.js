@@ -435,28 +435,19 @@ async function handleETFList(env) {
     }
 
     // D1: 每日持久化 ETF 快照，供历史查询
-    let d1Error = null;
     if (env && env.DB) {
-      const today = new Date().toISOString().slice(0, 10);
+           const today = new Date().toISOString().slice(0, 10);
       try {
         await env.DB.prepare(
           `CREATE TABLE IF NOT EXISTS etf_daily (code TEXT NOT NULL, date TEXT NOT NULL, volume REAL, price REAL, change_pct REAL, PRIMARY KEY (code, date))`
         ).run();
-        // 硬编码测试行：验证 D1 写入通路
-        await env.DB.prepare(
-          `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES ('_TEST_', ?, 999, 1.0, 0)`
-        ).bind(today).run();
-        const stmt = env.DB.prepare(
-          `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?1, ?2, ?3, ?4, ?5)`
-        );
-        const batch = result.map(etf => stmt.bind(etf.code, today, etf.turnover, etf.price, etf.changePct));
-        await env.DB.batch(batch);
-      } catch (e) { d1Error = "ETF_D1_WRITE: " + e.message; }
-    } else {
-      d1Error = "ETF_D1_SKIP: env=" + (env ? "has_env" : "null") + " env.DB=" + (env && env.DB ? "ok" : "missing");
+        for (const etf of result) {
+          await env.DB.prepare(
+            `INSERT OR REPLACE INTO etf_daily (code, date, volume, price, change_pct) VALUES (?1, ?2, ?3, ?4, ?5)`
+          ).bind(etf.code, today, etf.turnover, etf.price, etf.changePct).run();
+        }
+      } catch (e) { /* D1 写入失败静默 */ }
     }
-
-    return jsonResponse({ success: true, fetchedAt: new Date().toISOString(), data: result, d1Error });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
