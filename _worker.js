@@ -510,13 +510,15 @@ async function handleETFHistory(env, url) {
   const codesParam = url.searchParams.get("codes") || "sh510300,sh510050,sz159919,sh510500";
   const codes = codesParam.split(",").map(c => c.trim()).filter(Boolean).slice(0, 20);
 
+  // 用JS计算截止日期，避免D1中SQLite date()函数行为不一致
+  const cutoffDate = getLocalDate(-days);
+
   try {
     const result = [];
     for (const code of codes) {
-      const sql = `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? AND date >= date('now', ? || ' days', 'localtime') ORDER BY date ASC`;
-      const params = [code, `-${days}`];
-      const stmt = env.DB.prepare(sql);
-      const rows = await stmt.bind(...params).all();
+      const rows = await env.DB.prepare(
+        `SELECT date, volume, price, change_pct FROM etf_daily WHERE code = ? AND date >= ? ORDER BY date ASC`
+      ).bind(code, cutoffDate).all();
       result.push({ code, history: rows.results || [] });
     }
 
@@ -792,8 +794,8 @@ async function handleStockSearch(url) {
     const m = text.match(/v_hint="([^"]*)"/);
     if (!m || !m[1]) return jsonResponse({ success: true, data: [] });
     
-    // 解码 Unicode 转义
-    const decoded = m[1].replace(/\\u([\da-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    // 解码 Unicode 转义（处理双反斜杠转义）
+    const decoded = m[1].replace(/\\\\u([\da-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
     
     // 多个结果用 ^ 分隔
     const items = decoded.split('^');
