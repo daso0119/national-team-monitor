@@ -1,14 +1,6 @@
 name = "national-team-monitor"
-main = "_worker.js"
-compatibility_date = "2025-06-01"
+main = "src/index.js"
+compatibility_date = "2025-04-01"
 
-[[d1_databases]]
-binding = "DB"
-database_name = "national-team-db"
-database_id = ""
-
-[site]
-bucket = "./"
-
-[env.production]
-vars = { ENVIRONMENT = "production" }
+[ai]
+binding = "AI"
