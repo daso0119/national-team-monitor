@@ -37,6 +37,12 @@ export default {
     if (path === "/api/data/snapshot") {
       return handleDataSnapshot(env, url);
     }
+    if (path === "/api/fund/estimate") {
+      return handleFundEstimate(url);
+    }
+    if (path === "/api/fund/holdings") {
+      return handleFundHoldings(url);
+    }
 
     return env.ASSETS.fetch(request);
   }
@@ -874,6 +880,115 @@ async function handleStockQuote(url) {
       });
     }
     return jsonResponse({ success: true, data });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 基金净值实时估算（天天基金实时估值接口）
+// ============================================================
+async function handleFundEstimate(url) {
+  const code = (url.searchParams.get("code") || "025209").trim();
+  if (!/^\d{6}$/.test(code)) {
+    return jsonResponse({ success: false, error: "基金代码格式错误，应为6位数字" }, 400);
+  }
+  try {
+    const resp = await fetch(`https://fundgz.1234567.com.cn/js/${code}.js`, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://fund.eastmoney.com/"
+      }
+    });
+    if (!resp.ok) {
+      return jsonResponse({ success: false, error: `天天基金返回 ${resp.status}` }, 502);
+    }
+    const text = await resp.text();
+    const match = text.match(/jsonpgz\((.+)\)/);
+    if (!match) {
+      return jsonResponse({ success: false, error: "无法解析基金估值数据，可能代码不存在" });
+    }
+    const raw = JSON.parse(match[1]);
+    return jsonResponse({
+      success: true,
+      data: {
+        fundcode: raw.fundcode,
+        name: raw.name,
+        date: raw.jzrq,
+        nav: parseFloat(raw.dwjz) || 0,
+        estimatedNav: parseFloat(raw.gsz) || 0,
+        estimatedChangePct: parseFloat(raw.gszzl) || 0,
+        updateTime: raw.gztime
+      }
+    }, 200, 30);
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 基金前十大重仓股（东方财富基金档案）
+// ============================================================
+async function handleFundHoldings(url) {
+  const code = (url.searchParams.get("code") || "025209").trim();
+  if (!/^\d{6}$/.test(code)) {
+    return jsonResponse({ success: false, error: "基金代码格式错误" }, 400);
+  }
+  try {
+    const resp = await fetch(
+      `https://fundf10.eastmoney.com/FundArchivesDatas.aspx?type=jjcc&code=${code}&topline=10`,
+      {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          "Referer": "https://fundf10.eastmoney.com/"
+        }
+      }
+    );
+    if (!resp.ok) {
+      return jsonResponse({ success: false, error: `东方财富返回 ${resp.status}` }, 502);
+    }
+    const html = await resp.text();
+
+    // 解析HTML表格中的重仓股数据
+    // 关键模式：每行包含股票名称链接（href含stock）和6位数字代码
+    const result = [];
+    // 匹配 <tr> 块，提取股票名称、代码、持仓占比、持仓市值
+    const rowRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+    let rowMatch;
+    while ((rowMatch = rowRegex.exec(html)) !== null) {
+      const row = rowMatch[1];
+      // 股票名称：<a href="...stock...">名称</a>
+      const nameMatch = row.match(/<a[^>]*href="[^"]*stock[^"]*"[^>]*>([^<]+)<\/a>/i);
+      // 股票代码：6位数字（放在<a>标签中）
+      const codeMatch = row.match(/<a[^>]*>\s*(\d{6})\s*<\/a>/);
+      if (!nameMatch || !codeMatch) continue;
+
+      const stockName = nameMatch[1].trim();
+      const stockCode = codeMatch[1];
+
+      // 持仓占比：在某个<td>中，格式如 "9.85%"
+      const weightMatch = row.match(/(\d+\.?\d*)%/);
+      // 持仓市值：在某个<td>中，格式如 "12,345.67万" 或 "12345.67"
+      const mvMatch1 = row.match(/([\d,]+\.?\d*)\s*万/);
+      const mvMatch2 = row.match(/>([\d,]+\.?\d*)</);
+
+      const weight = weightMatch ? parseFloat(weightMatch[1]) : 0;
+      let marketValue = 0;
+      if (mvMatch1) {
+        marketValue = parseFloat(mvMatch1[1].replace(/,/g, ""));
+      }
+
+      result.push({
+        code: stockCode,
+        name: stockName,
+        weight: weight,
+        marketValue: marketValue
+      });
+
+      if (result.length >= 10) break;
+    }
+
+    return jsonResponse({ success: true, data: result }, 200, 3600);
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }
