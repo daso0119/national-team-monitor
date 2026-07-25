@@ -34,6 +34,12 @@ export default {
     if (path === "/api/stock/quote") {
       return handleStockQuote(url);
     }
+    if (path === "/api/stock/quote-fast") {
+      return handleStockQuoteFast(url);
+    }
+    if (path === "/api/fund/search") {
+      return handleFundSearch(url);
+    }
     if (path === "/api/data/snapshot") {
       return handleDataSnapshot(env, url);
     }
@@ -42,6 +48,9 @@ export default {
     }
     if (path === "/api/fund/holdings") {
       return handleFundHoldings(url);
+    }
+    if (path === "/api/fund/scan" && request.method === "POST") {
+      return handleFundScan(env, request);
     }
 
     return env.ASSETS.fetch(request);
@@ -989,6 +998,257 @@ async function handleFundHoldings(url) {
     }
 
     return jsonResponse({ success: true, data: result }, 200, 3600);
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 截图识别基金持仓（Workers AI 视觉模型 + 东方财富模糊匹配）
+// ============================================================
+async function handleFundScan(env, request) {
+  if (!env || !env.AI) {
+    return jsonPostResponse({ success: false, error: "Workers AI 未绑定，请在 wrangler.toml 中添加 [ai] binding" }, 500);
+  }
+
+  try {
+    const body = await request.json();
+    const image = body.image || "";
+
+    if (!image) {
+      return jsonPostResponse({ success: false, error: "图片数据为空" }, 400);
+    }
+    // base64 编码后体积膨胀约 33%，5MB 图片 ≈ 6.7M 字符
+    if (image.length > 7000000) {
+      return jsonPostResponse({ success: false, error: "图片过大，请上传 5MB 以内的图片" }, 400);
+    }
+
+    // 解码 base64 → Uint8Array → 普通数组
+    let imageArray;
+    try {
+      const binaryStr = atob(image);
+      const bytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) {
+        bytes[i] = binaryStr.charCodeAt(i);
+      }
+      imageArray = [...bytes];
+    } catch (e) {
+      return jsonPostResponse({ success: false, error: "图片解码失败，请确认是有效的 base64 数据" }, 400);
+    }
+
+    // 调用 Workers AI 视觉模型
+    let aiResponse;
+    try {
+      aiResponse = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", {
+        image: imageArray,
+        prompt: `请仔细识别这张基金持仓截图。提取每只基金的以下信息，以严格的 JSON 数组格式返回，不要添加任何额外说明文字：
+
+[
+  {
+    "fundName": "截图中显示的完整基金名称",
+    "amount": 持有金额或市值（数字，单位元）,
+    "profit": 持仓盈亏金额（数字，单位元，亏损为负数）,
+    "profitRate": 持仓盈亏百分比（数字，如5.09表示+5.09%）,
+    "shares": 持有份额（数字，如截图中有则填，没有则填null）
+  }
+]
+
+注意：
+- fundName 必须保留截图中的完整原始名称，不要简化
+- 所有数字字段只填纯数字，不要带单位或百分号
+- 如果某些字段在截图中看不到，填 null
+- 只输出 JSON 数组，不要输出任何其他文字`,
+        max_tokens: 2048
+      });
+    } catch (e) {
+      return jsonPostResponse({ success: false, error: "AI 识别调用失败: " + e.message }, 500);
+    }
+
+    // 解析 AI 返回的 JSON
+    const text = (aiResponse && aiResponse.response) ? aiResponse.response : "";
+    const jsonMatch = text.match(/\[[\s\S]*\]/);
+    let extracted = [];
+    if (jsonMatch) {
+      try { extracted = JSON.parse(jsonMatch[0]); } catch (e) { extracted = []; }
+    }
+
+    if (extracted.length === 0) {
+      return jsonPostResponse({ success: true, data: [], message: "未能从截图中识别到基金持仓信息" });
+    }
+
+    // 对每只基金做名称模糊匹配
+    const results = [];
+    for (const item of extracted) {
+      const rawName = item.fundName || "";
+      const keywords = extractFundKeywords(rawName);
+      let matchedCode = null;
+      let matchedName = null;
+      let confidence = "low";
+
+      if (keywords.length > 0) {
+        try {
+          const searchUrl = `https://fundsuggest.eastmoney.com/FundSearch/api/FundSearchAPI.ashx?m=1&key=${encodeURIComponent(keywords)}`;
+          const searchResp = await fetch(searchUrl, {
+            headers: {
+              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+              "Referer": "https://fund.eastmoney.com/"
+            }
+          });
+          const searchText = await searchResp.text();
+
+          // 解析 JSONP: var result = {...}
+          const jsonpMatch = searchText.match(/var\s+result\s*=\s*(\{[\s\S]*\})/);
+          if (jsonpMatch) {
+            try {
+              const searchData = JSON.parse(jsonpMatch[1]);
+              const datas = searchData.Datas || [];
+              if (datas.length > 0) {
+                const first = datas[0];
+                matchedCode = first.CODE;
+                matchedName = first.NAME;
+
+                // 置信度判断
+                const coreClean = keywords.replace(/\s+/g, "");
+                const matchClean = (first.NAME || "").replace(/\s+/g, "");
+                // high: 第一条结果 NAME 包含核心关键词或其前6字匹配
+                if (matchClean.includes(coreClean) ||
+                    (coreClean.length >= 4 && matchClean.substring(0, Math.min(6, matchClean.length)).includes(coreClean.substring(0, 4)))) {
+                  confidence = "high";
+                } else {
+                  // medium: 搜索结果中任意一条部分匹配
+                  const partial = datas.some(d => {
+                    const dn = (d.NAME || "").replace(/\s+/g, "");
+                    return dn.includes(coreClean.substring(0, Math.min(4, coreClean.length)));
+                  });
+                  confidence = partial ? "medium" : "low";
+                }
+              }
+            } catch (e) { /* JSON 解析失败，保持 low */ }
+          }
+        } catch (e) { /* 搜索请求失败，保持 low */ }
+      }
+
+      results.push({
+        rawName: rawName,
+        matchedCode: matchedCode,
+        matchedName: matchedName,
+        confidence: confidence,
+        amount: item.amount,
+        profit: item.profit,
+        profitRate: item.profitRate,
+        shares: item.shares
+      });
+    }
+
+    return jsonPostResponse({ success: true, data: results });
+  } catch (e) {
+    return jsonPostResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+function extractFundKeywords(name) {
+  return name
+    .replace(/混合[型类]?/g, "")
+    .replace(/[A-C]类/g, "")
+    .replace(/发起式/g, "")
+    .replace(/联接[型类]?/g, "")
+    .replace(/ETF联接/g, "")
+    .replace(/LOF/g, "")
+    .replace(/指数[型类]?/g, "")
+    .replace(/\([^)]*\)/g, "")
+    .replace(/（[^）]*）/g, "")
+    .trim();
+}
+
+function jsonPostResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Cache-Control": "no-cache"
+    }
+  });
+}
+
+// ============================================================
+// 个股行情快路径（push2，优先于 qt.gtimg.cn）
+// ============================================================
+async function handleStockQuoteFast(url) {
+  const codes = (url.searchParams.get("codes") || "").trim();
+  if (!codes) return jsonResponse({ success: false, error: "缺少股票代码" }, 400);
+  const codeList = codes.split(",").map(c => c.trim()).filter(Boolean).slice(0, 50);
+  if (codeList.length === 0) return jsonResponse({ success: false, error: "缺少股票代码" }, 400);
+
+  const secids = codeList.map(c => {
+    const mkt = c.slice(0, 2).toLowerCase();
+    const raw = c.slice(2);
+    if (mkt === "sh") return `1.${raw}`;
+    if (mkt === "sz") return `0.${raw}`;
+    if (mkt === "us") return `105.${raw}`;
+    return null;
+  }).filter(Boolean);
+
+  if (secids.length === 0) return jsonResponse({ success: false, error: "无有效代码" }, 400);
+
+  try {
+    const resp = await fetch(
+      `https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f3,f4,f12,f14,f15,f16,f17,f18,f20,f21,f116&secids=${secids.join(",")}`,
+      { headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/" } }
+    );
+    const json = await resp.json();
+    const rawList = json?.data?.diff || [];
+    const data = rawList.map(item => ({
+      code: (item.f12 || "").startsWith("1.") ? "sh" + item.f12.slice(2) :
+            (item.f12 || "").startsWith("0.") ? "sz" + item.f12.slice(2) :
+            "us" + (item.f12 || "").split(".")[1] || item.f12 || "",
+      rawCode: item.f12 || "",
+      name: item.f14 || "",
+      price: parseFloat(item.f2) || 0,
+      prevClose: parseFloat(item.f18) || 0,
+      open: parseFloat(item.f17) || 0,
+      high: parseFloat(item.f15) || 0,
+      low: parseFloat(item.f16) || 0,
+      volume: parseFloat(item.f21) || 0,
+      change: parseFloat(item.f4) || 0,
+      pct: parseFloat(item.f3) || 0,
+      marketCap: parseFloat(item.f20) || 0,
+      turnover: parseFloat(item.f21) || 0,
+      time: ""
+    }));
+    return jsonResponse({ success: true, data, source: "push2" });
+  } catch (e) {
+    return jsonResponse({ success: false, error: e.message }, 500);
+  }
+}
+
+// ============================================================
+// 基金搜索（东方财富 fundsuggest）
+// ============================================================
+async function handleFundSearch(url) {
+  const q = (url.searchParams.get("q") || "").trim();
+  if (!q || q.length > 30) return jsonResponse({ success: false, error: "请提供搜索关键词(≤30字)" }, 400);
+  try {
+    const resp = await fetch(
+      `https://fundsuggest.eastmoney.com/FundSearch/api/FundSearchAPI.ashx?m=1&key=${encodeURIComponent(q)}`,
+      { headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://fund.eastmoney.com/" } }
+    );
+    const text = await resp.text();
+    const jsonMatch = text.match(/^\s*var\s+\w+\s*=\s*(\[[\s\S]*\])\s*;?\s*$/);
+    let data = [];
+    if (jsonMatch) {
+      data = JSON.parse(jsonMatch[1]);
+    } else {
+      try { data = JSON.parse(text); } catch { /* ignore */ }
+    }
+    const result = data.slice(0, 15).map(item => ({
+      code: item.CODE || item.code || "",
+      name: item.NAME || item.name || "",
+      type: item.FundType || item.TYPE || "",
+      pinyin: item.PINYIN || item.JP || ""
+    }));
+    return jsonResponse({ success: true, data: result });
   } catch (e) {
     return jsonResponse({ success: false, error: e.message }, 500);
   }

@@ -194,6 +194,75 @@
 
   .row-2d { grid-template-columns: 1fr 1fr; }
 
+  /* 截图识别模态框 */
+  .scan-modal-overlay {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.7); z-index: 1000;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .scan-modal {
+    background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px;
+    padding: 24px; max-width: 700px; width: 90%; max-height: 80vh; overflow-y: auto;
+  }
+  .scan-modal h3 { margin-bottom: 16px; font-size: 16px; }
+  .scan-result-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 16px; }
+  .scan-result-table th, .scan-result-table td {
+    padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left;
+  }
+  .scan-result-table th { font-size: 10px; color: var(--text2); font-weight: 500; }
+  .scan-result-table td { font-size: 11px; }
+  .conf-high { color: var(--green); }
+  .conf-medium { color: var(--gold); }
+  .conf-low { color: var(--red); }
+
+  /* 行业热力图 */
+  .heatmap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; }
+  .heatmap-cell {
+    padding: 8px 6px; border-radius: 6px; border: 1px solid;
+    text-align: center; cursor: default; transition: transform 0.15s;
+  }
+  .heatmap-cell:hover { transform: scale(1.05); }
+  .hm-name { font-size: 11px; font-weight: 500; display: block; margin-bottom: 3px; }
+  .hm-pct { font-size: 13px; font-weight: 700; display: block; }
+
+  /* 双向条形图 */
+  .bi-bar-wrap { position: relative; width: 100%; height: 380px; }
+
+  /* 基金搜索与自选卡片 */
+  .fund-search { position: relative; width: 100%; margin-bottom: 10px; }
+  .fund-search input {
+    width: 100%; padding: 8px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.04); color: var(--text);
+    font-size: 13px; outline: none; transition: border-color 0.2s;
+  }
+  .fund-search input:focus { border-color: var(--blue); }
+  .fund-dd {
+    position: absolute; top: 100%; left: 0; right: 0; z-index: 100;
+    background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px;
+    max-height: 300px; overflow-y: auto; display: none; margin-top: 4px;
+  }
+  .fund-dd.active { display: block; }
+  .fund-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 12px; cursor: pointer; font-size: 12px; border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+  .fund-item:hover { background: rgba(66,165,245,0.1); }
+  .fi-code { color: var(--text2); font-size: 10px; font-family: monospace; }
+
+  .fund-card {
+    background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 14px; min-width: 180px; flex: 0 0 auto; position: relative;
+  }
+  .fund-card .close-btn {
+    position: absolute; top: 6px; right: 8px; color: var(--text2); cursor: pointer;
+    font-size: 14px; line-height: 1; opacity: 0; transition: opacity 0.2s;
+  }
+  .fund-card:hover .close-btn { opacity: 1; }
+  .fc-name { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+  .fc-nav { font-size: 18px; font-weight: 700; margin-bottom: 2px; }
+  .fc-pct { font-size: 11px; }
+  .fc-time { font-size: 9px; color: var(--text2); margin-top: 4px; }
+
   @media (max-width: 1100px) {
     .etf-vol-row { grid-template-columns: 1fr; }
     .etf-vol-chart-wrap { min-height: 260px; }
@@ -325,6 +394,34 @@
   </div>
 </div>
 
+<!-- 行4.5：行业热力图 + 资金流向条形图 -->
+<div class="row row-2b">
+  <div class="card">
+    <h2>行业涨跌热力图（申万31一级）</h2>
+    <div class="heatmap-grid" id="heatmapGrid"></div>
+    <div class="card-time" id="heatmapTime"></div>
+  </div>
+
+  <div class="card">
+    <h2>主力资金行业净流入排行（亿元）</h2>
+    <div class="bi-bar-wrap"><canvas id="biBarChart"></canvas></div>
+    <div class="card-time" id="biBarTime"></div>
+  </div>
+</div>
+
+<!-- 基金自选 -->
+<div class="row row-1" id="fundWatchRow">
+  <div class="card">
+    <h2>基金净值估算（自选）</h2>
+    <div class="fund-search">
+      <input type="text" id="fundInput" placeholder="输入基金代码或名称搜索..." autocomplete="off">
+      <div class="fund-dd" id="fundDropdown"></div>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;" id="fundGrid"></div>
+    <div id="fundEmpty" style="font-size:11px;color:var(--text2);padding:10px 0;">暂无关注基金，在上方搜索框输入基金代码或名称添加</div>
+  </div>
+</div>
+
 <!-- 行5：基金净值估算 + 我的持仓 -->
 <div class="row row-2d">
   <div class="card fund-estimate-card">
@@ -349,7 +446,8 @@
   </div>
 
   <div class="card">
-    <h2>我的持仓</h2>
+    <h2>我的持仓 <button onclick="document.getElementById('scanInput').click()" style="margin-left:12px;padding:4px 14px;border-radius:20px;border:1px solid var(--border);background:transparent;color:var(--blue);font-size:11px;cursor:pointer;white-space:nowrap">截图识别持仓</button></h2>
+    <input type="file" id="scanInput" accept="image/*" style="display:none" onchange="handleScanUpload(this)">
     <div class="portfolio-input-row">
       <input type="text" id="pfCodeInput" placeholder="基金代码" class="code-input" value="025209">
       <input type="number" id="pfCostInput" placeholder="成本净值" class="cost-input" step="0.0001" value="3.2764">
@@ -756,6 +854,218 @@ async function loadAISuggestion() {
   } catch (e) { console.error(e); document.getElementById("aiSuggestion").innerHTML = `<div style="color:var(--text2);padding:20px;text-align:center">分析失败</div>`; }
 }
 
+// ===== 热力网格 =====
+let sectorHeatData = [];
+function renderHeatmap(data) {
+  sectorHeatData = data || [];
+  const grid = document.getElementById("heatmapGrid");
+  if (!sectorHeatData.length) {
+    grid.innerHTML = '<div style="color:var(--text2);padding:20px;text-align:center;grid-column:1/-1">暂无数据</div>';
+    return;
+  }
+  grid.innerHTML = sectorHeatData.map(s => {
+    const pct = s.changePct || 0;
+    const ratio = Math.min(Math.abs(pct) / 5, 1);
+    let bg, textColor, border;
+    if (pct > 0) {
+      const r = 239, g = Math.round(83 - ratio * 50), b = Math.round(80 - ratio * 50);
+      bg = `rgba(${r},${g},${b},${0.15 + ratio * 0.7})`;
+      textColor = `rgb(${r},${g},${b})`;
+      border = `rgba(${r},${g},${b},0.5)`;
+    } else {
+      const r = Math.round(38 - ratio * 20), g = Math.round(166 - ratio * 30), b = Math.round(154 - ratio * 30);
+      bg = `rgba(${r},${g},${b},${0.15 + ratio * 0.7})`;
+      textColor = `rgb(${r},${g},${b})`;
+      border = `rgba(${r},${g},${b},0.5)`;
+    }
+    const flow = s.mainInflow != null ? (s.mainInflow / 1e4).toFixed(1) : "0.0";
+    return `<div class="heatmap-cell" style="background:${bg};border-color:${border}" title="${s.name}: ${pct>0?'+':''}${pct.toFixed(2)}% | 主力: ${flow}亿">
+      <span class="hm-name">${s.name}</span>
+      <span class="hm-pct" style="color:${textColor}">${pct>0?'+':''}${pct.toFixed(2)}%</span>
+    </div>`;
+  }).join("");
+}
+
+async function loadHeatmap() {
+  try {
+    const resp = await fetch("/api/sector/quote");
+    const json = await resp.json();
+    if (json.success && json.data) renderHeatmap(json.data);
+    document.getElementById("heatmapTime").textContent = json.fetchedAt ? `数据时间: ${new Date(json.fetchedAt).toLocaleTimeString("zh-CN",{hour12:false})}` : "";
+  } catch (e) { console.error(e); }
+}
+
+// ===== 双向条形图 =====
+let biBarChart = null;
+function renderBiBarChart(data) {
+  const canvas = document.getElementById("biBarChart");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (biBarChart) biBarChart.destroy();
+
+  const sorted = [...data].sort((a, b) => b.mainInflow - a.mainInflow);
+  const labels = sorted.map(s => s.name);
+  const values = sorted.map(s => s.mainInflow / 1e4);
+
+  biBarChart = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [{
+        label: "主力净流入（亿元）",
+        data: values,
+        backgroundColor: values.map(v => v >= 0 ? "rgba(239,83,80,0.75)" : "rgba(38,166,154,0.75)"),
+        borderColor: values.map(v => v >= 0 ? "rgba(239,83,80,1)" : "rgba(38,166,154,1)"),
+        borderWidth: 1,
+        borderRadius: 4,
+      }]
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "#1a1d28",
+          titleColor: "#e0e0e0",
+          bodyColor: "#e0e0e0",
+          borderColor: "#2a2d3a",
+          borderWidth: 1,
+          callbacks: { label: ctx => `主力净流入: ${ctx.raw > 0 ? "+" : ""}${ctx.raw.toFixed(2)} 亿元` }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: "rgba(255,255,255,0.04)" },
+          ticks: { color: "#8888aa", font: { size: 10 }, callback: v => v.toFixed(0) + "亿" }
+        },
+        y: {
+          grid: { display: false },
+          ticks: { color: "#e0e0e0", font: { size: 11 } }
+        }
+      }
+    }
+  });
+  document.getElementById("biBarTime").textContent = data.length ? "数据来源: /api/sector/quote" : "";
+}
+
+async function loadBiBar() {
+  try {
+    const resp = await fetch("/api/sector/quote");
+    const json = await resp.json();
+    if (json.success && json.data) renderBiBarChart(json.data);
+  } catch (e) { console.error(e); }
+}
+
+// ===== 基金自选 =====
+const FUND_STORAGE_KEY = "ntm_fund_watchlist";
+function getFundList() {
+  try { return JSON.parse(localStorage.getItem(FUND_STORAGE_KEY)) || []; }
+  catch { return []; }
+}
+function saveFundList(list) { localStorage.setItem(FUND_STORAGE_KEY, JSON.stringify(list)); }
+
+function addFund(code, name) {
+  const list = getFundList();
+  if (list.find(f => f.code === code)) return;
+  list.push({ code, name });
+  saveFundList(list);
+  renderFundCards();
+  loadFundEstimates();
+}
+
+function removeFund(code) {
+  const list = getFundList().filter(f => f.code !== code);
+  saveFundList(list);
+  renderFundCards();
+  if (list.length === 0) { document.getElementById("fundGrid").innerHTML = ""; document.getElementById("fundEmpty").style.display = ""; }
+  else loadFundEstimates();
+}
+
+function renderFundCards() {
+  const list = getFundList();
+  const grid = document.getElementById("fundGrid");
+  const empty = document.getElementById("fundEmpty");
+  if (list.length === 0) { grid.innerHTML = ""; empty.style.display = ""; return; }
+  empty.style.display = "none";
+  grid.innerHTML = list.map(f => `
+    <div class="fund-card" id="fc-${f.code}">
+      <span class="close-btn" onclick="removeFund('${f.code}')">&times;</span>
+      <div class="fc-name">${f.name} <span style="font-size:10px;color:var(--text2)">${f.code}</span></div>
+      <div class="fc-nav">--</div>
+      <div class="fc-pct">加载中...</div>
+    </div>
+  `).join("");
+}
+
+async function loadFundEstimates() {
+  const list = getFundList();
+  if (list.length === 0) { document.getElementById("fundEmpty").style.display = ""; return; }
+  document.getElementById("fundEmpty").style.display = "none";
+  const codes = list.map(f => f.code).join(",");
+  try {
+    const resp = await fetch(`/api/fund/estimate?codes=${encodeURIComponent(codes)}`);
+    const json = await resp.json();
+    if (!json.success) return;
+    json.data.forEach(f => {
+      const card = document.getElementById(`fc-${f.code}`);
+      if (!card) return;
+      const pct = f.estimatePct;
+      const color = pct > 0 ? "var(--red)" : pct < 0 ? "var(--green)" : "var(--text)";
+      const arrow = pct > 0 ? "↑" : pct < 0 ? "↓" : "→";
+      card.querySelector(".fc-nav").style.color = color;
+      card.querySelector(".fc-nav").textContent = f.estimateNav.toFixed(4);
+      card.querySelector(".fc-pct").innerHTML = `<span style="color:${color}">${arrow} ${pct.toFixed(2)}%</span> (净值 ${f.nav})`;
+      let timeEl = card.querySelector(".fc-time");
+      if (!timeEl) {
+        timeEl = document.createElement("div");
+        timeEl.className = "fc-time";
+        card.appendChild(timeEl);
+      }
+      timeEl.textContent = `估值时间: ${f.estimateTime || "盘中"} | 净值日期: ${f.navDate}`;
+    });
+  } catch (e) { console.error("loadFundEstimates", e); }
+}
+
+let fundSearchTimer = null;
+const fundInput = document.getElementById("fundInput");
+const fundDropdown = document.getElementById("fundDropdown");
+
+fundInput.addEventListener("input", function() {
+  clearTimeout(fundSearchTimer);
+  const q = this.value.trim();
+  if (q.length < 2) { fundDropdown.classList.remove("active"); return; }
+  fundSearchTimer = setTimeout(() => searchFund(q), 350);
+});
+
+fundInput.addEventListener("focus", function() {
+  if (this.value.trim().length >= 2) fundDropdown.classList.add("active");
+});
+
+document.addEventListener("click", function(e) {
+  if (!e.target.closest(".fund-search")) fundDropdown.classList.remove("active");
+});
+
+async function searchFund(q) {
+  try {
+    const resp = await fetch(`/api/fund/search?q=${encodeURIComponent(q)}`);
+    const json = await resp.json();
+    if (!json.success || !json.data || json.data.length === 0) {
+      fundDropdown.innerHTML = '<div class="fund-item" style="color:var(--text2);cursor:default">未找到匹配基金</div>';
+      fundDropdown.classList.add("active");
+      return;
+    }
+    fundDropdown.innerHTML = json.data.slice(0, 12).map(f => `
+      <div class="fund-item" onclick="addFund('${f.code}','${f.name}');fundDropdown.classList.remove('active');fundInput.value=''">
+        <span>${f.name}</span>
+        <span class="fi-code">${f.code} ${f.type||""}</span>
+      </div>
+    `).join("");
+    fundDropdown.classList.add("active");
+  } catch (e) { console.error("searchFund", e); }
+}
+
 function updateStatus() {
   const now = new Date();
   document.getElementById("updateTime").textContent = now.toLocaleTimeString("zh-CN",{hour12:false});
@@ -766,11 +1076,12 @@ function updateStatus() {
 async function refresh() {
   renderWatch();
   renderPortfolio();
-  await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadConceptSplit(), loadNorthSectorRank(), loadAISuggestion(), loadWatchQuotes(), loadETFVolumeHistory(), loadFundEstimate(), loadPortfolioQuotes()]);
+  await Promise.all([loadNorthFlow(), loadETFList(), loadSectorQuote(), loadConceptSplit(), loadNorthSectorRank(), loadAISuggestion(), loadWatchQuotes(), loadETFVolumeHistory(), loadFundEstimate(), loadPortfolioQuotes(), loadHeatmap(), loadBiBar(), loadFundEstimates()]);
   updateStatus();
 }
 refresh();
 setInterval(refresh, REFRESH_INTERVAL);
+renderFundCards();
 
 // ===== 自选股票 =====
 const WATCH_STORAGE_KEY = 'ntm_watchlist';
@@ -823,8 +1134,12 @@ async function loadWatchQuotes() {
   document.getElementById('watchEmpty').style.display = 'none';
   const codes = list.map(s => s.code).join(',');
   try {
-    const resp = await fetch(`/api/stock/quote?codes=${encodeURIComponent(codes)}`);
-    const json = await resp.json();
+    let resp = await fetch(`/api/stock/quote-fast?codes=${encodeURIComponent(codes)}`);
+    let json = await resp.json();
+    if (!json.success || !json.data || json.data.length === 0) {
+      resp = await fetch(`/api/stock/quote?codes=${encodeURIComponent(codes)}`);
+      json = await resp.json();
+    }
     if (!json.success) return;
     const results = {};
     json.data.forEach(item => { results[item.code] = item; });
@@ -1131,6 +1446,207 @@ async function loadPortfolioQuotes() {
 
   const now = new Date();
   document.getElementById("portfolioTime").textContent = `数据时间: ${now.toLocaleTimeString("zh-CN",{hour12:false})}`;
+}
+
+// ===== 截图识别基金持仓 =====
+let scanResultData = [];
+let scanConfirmedSet = new Set();
+let scanIgnoredSet = new Set();
+
+function handleScanUpload(input) {
+  const file = input.files[0];
+  if (!file) return;
+
+  if (file.size > 5 * 1024 * 1024) {
+    alert("图片过大，请上传 5MB 以内的图片");
+    input.value = "";
+    return;
+  }
+
+  scanResultData = [];
+  scanConfirmedSet = new Set();
+  scanIgnoredSet = new Set();
+  showScanModalLoading();
+
+  const reader = new FileReader();
+  reader.onload = async function(e) {
+    const base64Data = e.target.result.split(",")[1];
+
+    try {
+      const resp = await fetch("/api/fund/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: base64Data })
+      });
+      const json = await resp.json();
+
+      if (!json.success) {
+        showScanModalError(json.error || "识别失败");
+        return;
+      }
+
+      if (!json.data || json.data.length === 0) {
+        showScanModalError(json.message || "未能识别到基金持仓信息");
+        return;
+      }
+
+      scanResultData = json.data;
+      showScanModalResults(json.data);
+    } catch (e) {
+      showScanModalError("请求失败: " + e.message);
+    }
+  };
+  reader.onerror = function() {
+    showScanModalError("图片读取失败");
+  };
+  reader.readAsDataURL(file);
+}
+
+function showScanModalLoading() {
+  const overlay = document.createElement("div");
+  overlay.className = "scan-modal-overlay";
+  overlay.id = "scanModalOverlay";
+  overlay.innerHTML = `<div class="scan-modal"><h3>截图识别持仓</h3><div style="color:var(--text2);padding:40px;text-align:center">AI 识别中，请稍候...</div></div>`;
+  document.body.appendChild(overlay);
+}
+
+function showScanModalError(msg) {
+  const overlay = document.getElementById("scanModalOverlay");
+  if (overlay) {
+    overlay.innerHTML = `<div class="scan-modal"><h3>截图识别持仓</h3><div style="color:var(--red);padding:20px;text-align:center">${escapeHtml(msg)}</div><div style="text-align:center;margin-top:12px"><button class="btn btn-blue" onclick="document.getElementById('scanModalOverlay').remove()">关闭</button></div></div>`;
+  }
+}
+
+function showScanModalResults(data) {
+  const overlay = document.getElementById("scanModalOverlay");
+  if (!overlay) return;
+
+  const confLabels = { high: "高", medium: "中", low: "低" };
+  const confColors = { high: "var(--green)", medium: "var(--gold)", low: "var(--red)" };
+
+  let tableHTML = `<table class="scan-result-table">
+    <thead><tr>
+      <th>#</th><th>原始名称</th><th>匹配基金</th><th>代码</th><th>金额</th><th>盈亏</th><th>置信度</th><th>操作</th>
+    </tr></thead><tbody>`;
+
+  data.forEach((item, i) => {
+    const conf = item.confidence || "low";
+    const matchDisplay = item.matchedName || "未匹配";
+    const codeDisplay = item.matchedCode || "—";
+    const amountDisplay = item.amount != null ? Number(item.amount).toFixed(2) : "—";
+    const profitDisplay = item.profit != null ? Number(item.profit).toFixed(2) : "—";
+    const profitRateDisplay = item.profitRate != null ? (Number(item.profitRate) >= 0 ? "+" : "") + Number(item.profitRate).toFixed(2) + "%" : "—";
+    const profitColor = (item.profit || 0) >= 0 ? "up" : "down";
+
+    tableHTML += `<tr id="scanRow${i}">
+      <td style="font-size:10px;color:var(--text2)">${i+1}</td>
+      <td style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(item.rawName)}">${escapeHtml(item.rawName)}</td>
+      <td style="font-size:11px">${escapeHtml(matchDisplay)}</td>
+      <td style="font-family:monospace;font-size:10px;color:var(--blue)">${codeDisplay}</td>
+      <td>${amountDisplay}</td>
+      <td style="font-size:10px"><span class="${profitColor}">${profitDisplay}</span><br><span style="font-size:9px" class="${profitColor}">${profitRateDisplay}</span></td>
+      <td><span class="conf-${conf}" style="color:${confColors[conf]};font-weight:600">${confLabels[conf]}</span>${conf === 'low' ? `<br><input type="text" id="manualCode${i}" placeholder="输入代码" style="width:72px;padding:2px 5px;border-radius:4px;border:1px solid var(--border);background:rgba(255,255,255,0.04);color:var(--text);font-size:10px;margin-top:3px">` : ''}</td>
+      <td>
+        <button id="scanConfirmBtn${i}" class="btn btn-blue" style="padding:3px 8px;font-size:10px" onclick="confirmScanItem(${i})">确认</button>
+        <button id="scanIgnoreBtn${i}" style="padding:3px 8px;font-size:10px;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--text2);cursor:pointer;margin-left:3px" onclick="ignoreScanItem(${i})">忽略</button>
+      </td>
+    </tr>`;
+  });
+
+  tableHTML += `</tbody></table>
+    <div style="text-align:center;margin-top:12px">
+      <button class="btn btn-blue" onclick="confirmAllScan()">全部确认</button>
+      <button style="padding:6px 14px;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--text2);cursor:pointer;font-size:12px;margin-left:8px" onclick="document.getElementById('scanModalOverlay').remove()">取消</button>
+    </div>`;
+
+  overlay.innerHTML = `<div class="scan-modal">
+    <h3>截图识别持仓 · 确认添加</h3>
+    <div style="font-size:11px;color:var(--text2);margin-bottom:12px">共识别 ${data.length} 只基金，请逐一确认或忽略。置信度低的基金请手动输入代码后再确认。</div>
+    ${tableHTML}
+  </div>`;
+}
+
+function confirmScanItem(index) {
+  scanIgnoredSet.delete(index);
+  scanConfirmedSet.add(index);
+  updateScanRowState(index);
+}
+
+function ignoreScanItem(index) {
+  scanConfirmedSet.delete(index);
+  scanIgnoredSet.add(index);
+  updateScanRowState(index);
+}
+
+function updateScanRowState(index) {
+  const row = document.getElementById("scanRow" + index);
+  const confirmBtn = document.getElementById("scanConfirmBtn" + index);
+  const ignoreBtn = document.getElementById("scanIgnoreBtn" + index);
+  if (!row) return;
+
+  if (scanConfirmedSet.has(index) && !scanIgnoredSet.has(index)) {
+    row.style.background = "rgba(38,166,154,0.08)";
+    row.style.opacity = "1";
+    if (confirmBtn) { confirmBtn.style.background = "var(--green)"; confirmBtn.textContent = "已选"; }
+    if (ignoreBtn) { ignoreBtn.style.background = "transparent"; ignoreBtn.style.color = "var(--text2)"; ignoreBtn.textContent = "忽略"; }
+  } else if (scanIgnoredSet.has(index)) {
+    row.style.background = "";
+    row.style.opacity = "0.35";
+    if (confirmBtn) { confirmBtn.style.background = ""; confirmBtn.textContent = "确认"; }
+    if (ignoreBtn) { ignoreBtn.style.background = "rgba(136,136,170,0.3)"; ignoreBtn.style.color = "var(--text2)"; ignoreBtn.textContent = "已忽略"; }
+  }
+}
+
+function confirmAllScan() {
+  const list = getPortfolio();
+  const existingCodes = new Set(list.map(p => p.code));
+  let addedCount = 0;
+
+  scanResultData.forEach((item, i) => {
+    if (!scanConfirmedSet.has(i) || scanIgnoredSet.has(i)) return;
+
+    let code = item.matchedCode;
+    if (item.confidence === "low" || !code) {
+      const manualInput = document.getElementById("manualCode" + i);
+      code = manualInput ? manualInput.value.trim() : "";
+    }
+
+    if (!code || !/^\d{6}$/.test(code)) return;
+    if (existingCodes.has(code)) return;
+
+    let cost = 1;
+    let shares = item.shares != null ? Number(item.shares) : null;
+    const amount = item.amount != null ? Number(item.amount) : null;
+    const profit = item.profit != null ? Number(item.profit) : null;
+
+    if (amount != null && profit != null && isFinite(amount) && isFinite(profit)) {
+      if (shares != null && shares > 0) {
+        cost = (amount - profit) / shares;
+      } else {
+        shares = amount;
+      }
+    } else if (shares == null) {
+      shares = 1000;
+    }
+
+    list.push({
+      code: code,
+      name: item.matchedName || item.rawName || code,
+      cost: isFinite(cost) && cost > 0 ? cost : 1,
+      shares: isFinite(shares) && shares > 0 ? shares : 1000
+    });
+    existingCodes.add(code);
+    addedCount++;
+  });
+
+  savePortfolio(list);
+  document.getElementById("scanModalOverlay").remove();
+  renderPortfolio();
+  loadPortfolioQuotes();
+
+  if (addedCount === 0) {
+    setTimeout(() => alert("没有可添加的持仓（可能都已存在或代码无效）"), 100);
+  }
 }
 </script>
 </body>

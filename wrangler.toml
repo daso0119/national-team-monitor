@@ -12,3 +12,6 @@ bucket = "./"
 
 [env.production]
 vars = { ENVIRONMENT = "production" }
+
+[ai]
+binding = "AI"
