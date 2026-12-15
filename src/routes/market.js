@@ -102,17 +102,34 @@ export async function collectNorthFlow(env) {
   }
 
   const cnTimeStr = getBeijingTimeStr();
-  const result = [];
+  const activeIndices = [];
   for (let i = 0; i < times.length; i++) {
-    if (times[i] > cnTimeStr) continue;
-    const h = (parseFloat(hgt[i]) || 0) * 1e8;
-    const s = (parseFloat(sgt[i]) || 0) * 1e8;
-    result.push({ time: times[i], sh: h, sz: s, total: h + s });
+    if (times[i] < "09:30" || times[i] > cnTimeStr) continue;
+    activeIndices.push(i);
   }
 
-  if (result.length === 0) {
+  if (activeIndices.length === 0) {
     return { ok: false, status: 200, error: "盘前集合竞价中，暂无北向资金分钟数据（9:30 开盘后更新）", cacheSec: 30 };
   }
+
+  const lastIdx = activeIndices[activeIndices.length - 1];
+  const lastSgtRaw = String(sgt[lastIdx] ?? "").trim();
+  const firstSgtNum = parseFloat(sgt[activeIndices[0]]);
+  // 同花顺盘中若深股通为空字符串，或早盘出现>200亿的额度余额残留，均判定为深股通暂缺
+  const sgtAvailable = lastSgtRaw !== "" &&
+    !Number.isNaN(Number(lastSgtRaw)) &&
+    !(Number.isFinite(firstSgtNum) && Math.abs(firstSgtNum) > 200);
+
+  const result = activeIndices.map(i => {
+    const h = (parseFloat(hgt[i]) || 0) * 1e8;
+    const s = sgtAvailable ? (parseFloat(sgt[i]) || 0) * 1e8 : null;
+    return {
+      time: times[i],
+      sh: h,
+      sz: s,
+      total: s !== null ? h + s : h
+    };
+  });
 
   const last = result[result.length - 1];
   const today = getBeijingDate();
@@ -125,10 +142,16 @@ export async function collectNorthFlow(env) {
            hgt = excluded.hgt,
            sgt = excluded.sgt,
            total = excluded.total`
-      ).bind(today, `${today} ${last.time}`, last.sh, last.sz, last.total).run()
+      ).bind(today, `${today} ${last.time}`, last.sh, last.sz ?? 0, last.total).run()
     : Promise.resolve();
 
-  return { ok: true, result, summary: { sh: last.sh, sz: last.sz, total: last.total }, persistPromise };
+  return {
+    ok: true,
+    sgtAvailable,
+    result,
+    summary: { sh: last.sh, sz: last.sz, total: last.total },
+    persistPromise
+  };
 }
 
 export async function handleNorthFlowRealtime(env, ctx) {
@@ -140,6 +163,7 @@ export async function handleNorthFlowRealtime(env, ctx) {
     scheduleBackground(ctx, res.persistPromise);
     return jsonResponse({
       success: true,
+      sgtAvailable: res.sgtAvailable,
       fetchedAt: new Date().toISOString(),
       data: res.result,
       summary: res.summary

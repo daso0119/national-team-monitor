@@ -106,11 +106,18 @@ async function loadNorthFlow() {
     const labels = data.map(d => d.time);
     const totals = data.map(d => d.total / 1e8);
     const s = json.summary;
+    const sgtMissing = s.sz == null || json.sgtAvailable === false;
+    const szHtml = sgtMissing
+      ? `<div class="value" style="color:var(--text2)">暂缺</div>`
+      : `<div class="value ${s.sz >= 0 ? "up" : "down"}">${(s.sz / 1e8).toFixed(2)} 亿</div>`;
     container.innerHTML = `
       <div class="summary-item"><div class="label">沪股通</div><div class="value ${s.sh >= 0 ? "up" : "down"}">${(s.sh / 1e8).toFixed(2)} 亿</div></div>
-      <div class="summary-item"><div class="label">深股通</div><div class="value ${s.sz >= 0 ? "up" : "down"}">${(s.sz / 1e8).toFixed(2)} 亿</div></div>
+      <div class="summary-item"><div class="label">深股通</div>${szHtml}</div>
       <div class="summary-item"><div class="label">合计净流入</div><div class="value ${s.total >= 0 ? "up" : "down"}">${(s.total / 1e8).toFixed(2)} 亿</div></div>`;
-    document.getElementById("northTime").textContent = fmtFetchedTime(json.fetchedAt);
+    const baseTime = fmtFetchedTime(json.fetchedAt);
+    document.getElementById("northTime").textContent = sgtMissing
+      ? `${baseTime}${baseTime ? " · " : ""}上游深股通盘中暂缺，仅展示沪股通`
+      : baseTime;
 
     if (typeof Chart === "undefined") return;
     const ctx = document.getElementById("northChart").getContext("2d");
@@ -123,7 +130,7 @@ async function loadNorthFlow() {
       data: {
         labels,
         datasets: [{
-          label: "北向净流入（亿元）",
+          label: sgtMissing ? "沪股通净流入（亿元）" : "北向净流入（亿元）",
           data: totals,
           borderColor: "#ef5350",
           backgroundColor: gradient,
