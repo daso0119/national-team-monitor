@@ -1,17 +1,21 @@
 name = "national-team-monitor"
-main = "_worker.js"
+main = "src/index.js"
 compatibility_date = "2025-06-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "national-team-db"
 database_id = ""
 
-[site]
-bucket = "./"
-
-[env.production]
-vars = { ENVIRONMENT = "production" }
-
 [ai]
 binding = "AI"
+
+[triggers]
+crons = ["5 7 * * 1-5"]
+
+[vars]
+ENVIRONMENT = "production"

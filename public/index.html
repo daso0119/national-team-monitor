@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>国家队资金监控</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+
+<header class="header">
+  <div class="header-left">
+    <h1>国家队资金监控</h1>
+    <span class="subtitle">Cloudflare Workers + D1 精简实时看板</span>
+  </div>
+  <div class="status-bar">
+    <button type="button" id="refreshBtn" class="btn-ghost">立即刷新</button>
+    <span id="statusText">加载中...</span>
+    <span class="dot stale" id="statusDot"></span>
+    <span id="updateTime"></span>
+  </div>
+</header>
+
+<!-- 行1：自选股票 -->
+<section class="row row-1">
+  <div class="card">
+    <h2>自选股票</h2>
+    <div class="search-box">
+      <input type="text" id="stockInput" placeholder="输入股票代码或名称搜索（支持 A股 / 北交所 / 港股 / 美股）..." autocomplete="off">
+      <div class="dropdown" id="searchDropdown"></div>
+    </div>
+    <div class="watch-grid" id="watchGrid"></div>
+    <div id="watchEmpty" class="empty-hint">暂无自选，在上方搜索框输入代码或名称添加</div>
+  </div>
+</section>
+
+<!-- 行2：北向资金 + 操作推断 -->
+<section class="row row-2a">
+  <div class="card">
+    <h2>北向资金 · 日内实时流向（亿元）</h2>
+    <div class="summary-row" id="northSummary"></div>
+    <div class="chart-wrap"><canvas id="northChart"></canvas></div>
+    <div class="card-time" id="northTime"></div>
+  </div>
+
+  <div class="card">
+    <h2>操作推断（基于 D1 多日趋势）</h2>
+    <div id="aiSuggestion" class="empty-center">分析中...</div>
+  </div>
+</section>
+
+<!-- 行3：行业板块涨跌 + 核心 ETF -->
+<section class="row row-3a">
+  <div class="card">
+    <div class="card-head">
+      <h2>行业板块涨跌（申万31一级）</h2>
+      <div class="sort-bar" id="sectorSortBar">
+        <button type="button" class="sort-btn active" data-sort="changePct">今日</button>
+        <button type="button" class="sort-btn" data-sort="changeD5">5日</button>
+        <button type="button" class="sort-btn" data-sort="mainInflow">主力净流入</button>
+        <button type="button" class="sort-btn" data-sort="turnover">成交额</button>
+      </div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th><th>板块</th><th>今日</th><th>5日</th><th>20日</th><th>年初至今</th><th>主力流入(亿)</th><th>成交额(亿)</th><th>领涨股</th>
+          </tr>
+        </thead>
+        <tbody id="sectorQuoteBody"></tbody>
+      </table>
+    </div>
+    <div class="card-time" id="sectorQuoteTime"></div>
+  </div>
+
+  <div class="card">
+    <h2>国家队核心 ETF</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>代码</th><th>名称</th><th>最新价</th><th>涨跌幅</th><th>成交额(亿)</th><th>信号</th></tr></thead>
+        <tbody id="etfTable"></tbody>
+      </table>
+    </div>
+    <div class="card-time" id="etfTime"></div>
+  </div>
+</section>
+
+<!-- 行4：行业热力图 + 主力资金净流入条形图（复用同一份 /api/sector/quote 数据） -->
+<section class="row row-2b">
+  <div class="card">
+    <h2>行业涨跌热力图（申万31一级）</h2>
+    <div class="heatmap-grid" id="heatmapGrid"></div>
+    <div class="card-time" id="heatmapTime"></div>
+  </div>
+
+  <div class="card">
+    <h2>主力资金行业净流入排行（亿元）</h2>
+    <div class="bi-bar-wrap"><canvas id="biBarChart"></canvas></div>
+    <div class="card-time" id="biBarTime"></div>
+  </div>
+</section>
+
+<!-- 行5：ETF 量能异动 -->
+<section class="row row-etf-vol">
+  <div class="card">
+    <h2>ETF 量能异动 · 近5日成交额（亿元）</h2>
+    <div class="table-scroll">
+      <table class="etf-vol-table">
+        <thead><tr id="etfVolHead"><th>代码</th><th>名称</th><th>D-4</th><th>D-3</th><th>D-2</th><th>D-1</th><th>今日</th><th>异动比率</th></tr></thead>
+        <tbody id="etfVolBody"></tbody>
+      </table>
+    </div>
+    <div class="card-time" id="etfVolTime"></div>
+  </div>
+
+  <div class="card">
+    <h2>核心 ETF 成交额走势（亿元）</h2>
+    <div class="etf-vol-chart-wrap"><canvas id="etfVolChart"></canvas></div>
+  </div>
+</section>
+
+<!-- 行6：概念赛道 涨前20 / 跌前20 -->
+<section class="row row-2b">
+  <div class="card">
+    <h2>概念赛道 · 涨前20</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>#</th><th>赛道</th><th>今日</th><th>5日</th><th>20日</th><th>年初至今</th><th>主力流入(亿)</th><th>领涨股</th></tr></thead>
+        <tbody id="gainersBody"></tbody>
+      </table>
+    </div>
+    <div class="card-time" id="gainersTime"></div>
+  </div>
+
+  <div class="card">
+    <h2>概念赛道 · 跌前20</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>#</th><th>赛道</th><th>今日</th><th>5日</th><th>20日</th><th>年初至今</th><th>主力流入(亿)</th><th>领涨股</th></tr></thead>
+        <tbody id="losersBody"></tbody>
+      </table>
+    </div>
+    <div class="card-time" id="losersTime"></div>
+  </div>
+</section>
+
+<!-- 行7：基金自选与重仓透视 + 我的持仓 -->
+<section class="row row-2b">
+  <div class="card">
+    <h2>基金自选与重仓透视</h2>
+    <div class="search-box">
+      <input type="text" id="fundInput" placeholder="输入基金代码或名称搜索并加入自选..." autocomplete="off">
+      <div class="dropdown" id="fundDropdown"></div>
+    </div>
+    <div class="fund-grid" id="fundGrid"></div>
+    <div id="fundEmpty" class="empty-hint">暂无关注基金，搜索添加后点击卡片即可查看重仓股</div>
+
+    <div class="fund-inspector">
+      <div class="inspector-bar">
+        <span class="inspector-title">重仓股与估值透视</span>
+        <div class="inspector-controls">
+          <input type="text" id="fundCodeInput" value="025209" maxlength="6" placeholder="6位基金代码">
+          <button type="button" class="btn btn-blue" id="fundQueryBtn">查询</button>
+        </div>
+      </div>
+      <div id="fundEstimateContent" class="empty-center">点击上方基金或输入 6 位代码查询</div>
+      <div class="holdings-wrap">
+        <div class="holdings-title">前 5 大重仓股</div>
+        <table>
+          <thead><tr><th>股票</th><th>代码</th><th>占净值比</th><th>实时涨跌</th></tr></thead>
+          <tbody id="fundHoldingsBody">
+            <tr><td colspan="4" class="empty-cell">—</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>我的持仓</h2>
+      <button type="button" id="scanTriggerBtn" class="btn-outline">截图识别持仓</button>
+      <input type="file" id="scanInput" accept="image/*" hidden>
+    </div>
+
+    <div class="portfolio-input-row">
+      <input type="text" id="pfCodeInput" placeholder="基金代码" maxlength="6" value="025209" class="code-input">
+      <input type="number" id="pfCostInput" placeholder="成本净值" step="0.0001" value="3.2764" class="cost-input">
+      <input type="number" id="pfSharesInput" placeholder="份额" step="0.01" value="1000" class="shares-input">
+      <button type="button" class="btn btn-blue" id="addPortfolioBtn">添加</button>
+    </div>
+
+    <div class="portfolio-summary" id="portfolioSummary"></div>
+    <div id="portfolioList" class="portfolio-list">
+      <div class="empty-hint">暂无持仓，在上方添加基金或上传截图识别</div>
+    </div>
+    <div class="card-time" id="portfolioTime"></div>
+  </div>
+</section>
+
+<footer class="footnote">
+  数据来源：同花顺（北向资金）/ 腾讯财经（ETF · 申万31行业 · 概念赛道 · 个股）/ 东方财富（基金估值与重仓） · 页面后台自动暂停轮询
+</footer>
+
+</body>
+</html>
