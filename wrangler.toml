@@ -9,7 +9,7 @@ binding = "ASSETS"
 [[d1_databases]]
 binding = "DB"
 database_name = "national-team-db"
-database_id = ""
+database_id = "ee25f6e5-4ef8-4c80-a9af-352df0b02bd6"
 
 [ai]
 binding = "AI"
