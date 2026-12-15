@@ -71,6 +71,14 @@ npm run deploy  # 部署到 Cloudflare Workers
 
 默认配置了周一至周五北京时间 `15:05`（`5 7 * * 1-5` UTC）的 Cron Trigger，自动在收盘后把当日数据写入 D1。
 
+### 4. GitHub Actions 自动部署（无需 Cloudflare Workers Builds）
+
+项目已内置 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)。在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加以下两个 Secret 后，每次向 `main` 分支推送代码都会自动运行冒烟测试并部署到 Cloudflare Workers：
+
+- `CLOUDFLARE_API_TOKEN`（Cloudflare → My Profile → API Tokens → 使用 **Edit Cloudflare Workers** 模板创建）
+- `CLOUDFLARE_ACCOUNT_ID`（Cloudflare Dashboard → Workers & Pages 右侧栏复制）
+
+
 ## API 接口
 
 | 端点 | 方法 | 说明 |
