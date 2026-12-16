@@ -574,14 +574,39 @@ async function loadAISuggestion() {
       return;
     }
     const d = json.data;
-    const ac = { "加仓": "#26a69a", "减仓": "#ef5350", "关注": "#ff9800" };
-    let html = `<div style="line-height:1.65;margin-bottom:10px;color:#ccc;font-size:12px">${escapeHtml(d.summary)}</div>`;
+    const ac = {
+      "资金主攻": "#ef5350",
+      "轮动试探": "#42a5f5",
+      "量价背离": "#ffd54f",
+      "动能衰减": "#26a69a"
+    };
+    const etfColors = {
+      strong: "var(--red)",
+      mild: "var(--gold)",
+      caution: "var(--green)",
+      neutral: "var(--text2)",
+      pending: "var(--text2)"
+    };
+    const score = Number(d.score ?? 50);
+    const scoreColor = score >= 65 ? "var(--red)" : score <= 40 ? "var(--green)" : "var(--gold)";
+    const b = d.breadth || {};
+    const inflowYi = Number(b.totalMainInflowYi || 0);
+    const etfSig = d.etfSignal || { level: "pending", label: "—" };
+
+    let html = `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px">
+      <div class="fund-detail-item"><div class="fd-label">市场温度</div><div class="fd-value" style="color:${scoreColor}">${score}/100</div></div>
+      <div class="fund-detail-item"><div class="fd-label">国家队ETF</div><div class="fd-value" style="font-size:12px;color:${etfColors[etfSig.level] || "var(--text)"}">${escapeHtml(etfSig.label)}</div></div>
+      <div class="fund-detail-item"><div class="fd-label">行业上涨</div><div class="fd-value">${escapeHtml(String(b.upCount ?? "-"))}/${escapeHtml(String(b.totalCount ?? "-"))}</div></div>
+      <div class="fund-detail-item"><div class="fd-label">行业主力</div><div class="fd-value ${inflowYi >= 0 ? "up" : "down"}">${inflowYi >= 0 ? "+" : ""}${inflowYi.toFixed(0)}亿</div></div>
+    </div>`;
+
+    html += `<div style="line-height:1.65;margin-bottom:10px;color:#ccc;font-size:12px">${escapeHtml(d.summary)}</div>`;
 
     if (Array.isArray(d.suggestions) && d.suggestions.length > 0) {
-      html += `<div style="margin-bottom:6px;font-size:11px;color:var(--text2);font-weight:600">操作建议</div>`;
+      html += `<div style="margin-bottom:6px;font-size:11px;color:var(--text2);font-weight:600">多维信号</div>`;
       d.suggestions.forEach(s => {
-        html += `<div style="display:flex;align-items:flex-start;gap:6px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.05);font-size:12px">
-          <span style="color:${ac[s.action] || "#888"};font-weight:600;min-width:30px">${escapeHtml(s.action)}</span>
+        html += `<div style="display:flex;align-items:flex-start;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.05);font-size:12px">
+          <span style="color:${ac[s.action] || "#888"};font-weight:600;min-width:52px;white-space:nowrap">${escapeHtml(s.action)}</span>
           <span style="color:#ddd;flex:1"><strong>${escapeHtml(s.target)}</strong><br><span style="color:var(--text2);font-size:11px">${escapeHtml(s.reason)}</span></span>
         </div>`;
       });
@@ -595,7 +620,7 @@ async function loadAISuggestion() {
     const cmp = d.compareDates?.latest
       ? `对比日: ${escapeHtml(d.compareDates.latest)}${d.compareDates.prev ? ` vs ${escapeHtml(d.compareDates.prev)}` : ""}`
       : "";
-    html += `<div style="margin-top:6px;font-size:10px;color:var(--text2)">${cmp}${cmp ? " · " : ""}仅供参考，不构成投资建议</div>`;
+    html += `<div style="margin-top:6px;font-size:10px;color:var(--text2)">${cmp}${cmp ? " · " : ""}依据 ETF 量价 / 行业资金共振 / 广度 · 仅供参考</div>`;
     container.innerHTML = html;
   } catch (e) {
     console.error("loadAISuggestion", e);
