@@ -87,7 +87,72 @@ assert.equal(clampDays("30", 5, 1, 90), 30);
   assert.equal(await assetResp.text(), "OK");
 }
 
-// 7. 前端静态文件结构校验（引用存在、无重复 id）
+// 7. /api/ai/suggestion 四维推断引擎 mock-D1 测试
+{
+  const mockDb = {
+    prepare(sql) {
+      return {
+        _params: [],
+        bind(...args) { this._params = args; return this; },
+        async first() {
+          if (sql.includes("FROM sector_quote") && sql.includes("date <")) return { d: "2026-12-14" };
+          if (sql.includes("FROM sector_quote")) return { d: "2026-12-15" };
+          if (sql.includes("FROM north_flow") && sql.includes("MAX(date)")) return { d: "2026-12-15" };
+          if (sql.includes("FROM north_flow")) return { total: -1.5e9 };
+          return null;
+        },
+        async all() {
+          if (sql.includes("FROM sector_quote") && this._params[0] === "2026-12-15") {
+            return {
+              results: [
+                { code: "s1", name: "半导体", change_pct: 2.5, turnover: 5000000, main_inflow: 350000 },
+                { code: "s2", name: "银行", change_pct: 1.4, turnover: 3000000, main_inflow: -120000 },
+                { code: "s3", name: "医药", change_pct: 0.6, turnover: 2000000, main_inflow: 80000 },
+                { code: "s4", name: "煤炭", change_pct: -0.8, turnover: 1500000, main_inflow: -60000 }
+              ]
+            };
+          }
+          if (sql.includes("FROM sector_quote") && this._params[0] === "2026-12-14") {
+            return {
+              results: [
+                { code: "s1", name: "半导体", change_pct: 0.9, main_inflow: 100000 },
+                { code: "s2", name: "银行", change_pct: 0.3, main_inflow: 20000 },
+                { code: "s3", name: "医药", change_pct: -0.4, main_inflow: -10000 },
+                { code: "s4", name: "煤炭", change_pct: 1.5, main_inflow: 90000 }
+              ]
+            };
+          }
+          if (sql.includes("FROM etf_daily")) {
+            return {
+              results: [
+                { code: "sh510300", date: "2026-12-14", volume: 40, price: 4.0, change_pct: -0.2 },
+                { code: "sh510300", date: "2026-12-15", volume: 85, price: 4.05, change_pct: 1.2 },
+                { code: "sh510050", date: "2026-12-14", volume: 20, price: 2.8, change_pct: -0.1 },
+                { code: "sh510050", date: "2026-12-15", volume: 36, price: 2.82, change_pct: 0.7 }
+              ]
+            };
+          }
+          return { results: [] };
+        }
+      };
+    }
+  };
+
+  const resp = await worker.fetch(new Request("https://example.com/api/ai/suggestion"), { DB: mockDb }, {});
+  assert.equal(resp.status, 200);
+  const body = await resp.json();
+  assert.equal(body.success, true);
+  assert.ok(body.data.score >= 0 && body.data.score <= 100);
+  assert.equal(body.data.etfSignal.level, "strong");
+  assert.equal(body.data.breadth.upCount, 3);
+  assert.ok(body.data.suggestions.some(s => s.action === "资金主攻"));
+  assert.ok(body.data.suggestions.some(s => s.action === "轮动试探"));
+  assert.ok(body.data.suggestions.some(s => s.action === "量价背离"));
+  assert.ok(body.data.suggestions.some(s => s.action === "动能衰减"));
+  assert.match(body.data.positionAdvice, /成仓位/);
+}
+
+// 8. 前端静态文件结构校验（引用存在、无重复 id）
 {
   const html = fs.readFileSync(path.join(rootDir, "public/index.html"), "utf8");
   assert.match(html, /href="\.\/styles\.css"/);
